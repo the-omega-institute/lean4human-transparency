@@ -32,32 +32,6 @@ pub fn page(limit: u64, length: usize, nul: bool, before: u64) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
-    ok == (!more || (is_last && decreasing)),
-))]
-pub fn cursor(more: bool, is_last: bool, decreasing: bool) -> bool {
-    !more || (is_last && decreasing)
-}
-
-#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
-    ok == (same_problem && same_source && valid_digest && valid_repository),
-))]
-pub fn binding(
-    same_problem: bool,
-    same_source: bool,
-    valid_digest: bool,
-    valid_repository: bool,
-) -> bool {
-    same_problem && same_source && valid_digest && valid_repository
-}
-
-#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
-    ok == (match_id && valid_commit && ordered && attempt >= 1 && attempt <= 9007199254740991),
-))]
-pub fn receipt(match_id: bool, valid_commit: bool, ordered: bool, attempt: u64) -> bool {
-    match_id && valid_commit && ordered && attempt >= 1 && attempt <= 9007199254740991
-}
-
-#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
     ok == (matches_space && nonempty),
 ))]
 pub fn route(matches_space: bool, nonempty: bool) -> bool {
@@ -88,18 +62,6 @@ pub fn snapshot_matches(complete: bool, matching_root: bool, matching_count: boo
 #[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (length==64 && lower_hex)))]
 pub fn hash_shape(length: usize, lower_hex: bool) -> bool {
     length == 64 && lower_hex
-}
-
-#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
-    ok == (length>0 && length<=20 && !leading_zero && numeric),
-))]
-pub fn source_id(length: usize, leading_zero: bool, numeric: bool) -> bool {
-    length > 0 && length <= 20 && !leading_zero && numeric
-}
-
-#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (length>0 && length<=96 && valid)))]
-pub fn problem(length: usize, valid: bool) -> bool {
-    length > 0 && length <= 96 && valid
 }
 
 #[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
@@ -150,4 +112,19 @@ pub fn complete(failed: usize) -> bool {
 #[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (code >= 200 && code < 300)))]
 pub fn source_status(code: u16) -> bool {
     code >= 200 && code < 300
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (https && canonical)))]
+pub fn public_origin(https: bool, canonical: bool) -> bool {
+    https && canonical
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == !equal))]
+pub fn changed(equal: bool) -> bool {
+    !equal
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (size>0 && (size>attempted || due))))]
+pub fn anchor_due(size: u64, attempted: u64, due: bool) -> bool {
+    size > 0 && (size > attempted || due)
 }

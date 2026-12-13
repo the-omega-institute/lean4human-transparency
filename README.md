@@ -4,6 +4,12 @@
 
 独立采集公开事件，按观察顺序追加原文。任何人都可以下载全量历史、重算 Merkle 根、检查追加关系。收录不代表内容真实、首创或权利归属。服务不使用日志签名密钥，不持有钱包。
 
+## 查阅来源
+
+点开记录查看来源快照、原始数据和验证路径。公开的账号、PR 创建时间、CI 回执及主站采纳情况分别展示。收录时间只表示本次观察。用原事件 ID 检索关联记录。原文和证明在插件停用后仍可下载。
+
+[插件接入与部署约定](docs/architecture.zh.md#采集边界) · [本轮路线图](https://github.com/the-omega-institute/lean4human-transparency/issues/10)
+
 ## 保存和核对
 
 在浏览器下载同一规模的检查点和完整历史。将它们保存在自己的设备或独立镜像。打开本地核验页，选择待核对的历史或证明和先前保存的检查点。包含证明与完整历史使用同规模检查点，一致性证明使用起始检查点。文件在本机读取。也可用独立构建的 Rust 程序重算，成功输出终点检查点并退出 0。
@@ -26,10 +32,10 @@ ots verify root-7.txt.ots
 
 ## 本地启动
 
-在仓库根按开发入口安装工具，准备 Rust 1.97.0、wasm32-unknown-unknown 目标和 wasm-bindgen CLI 0.2.130。使用一个独立的可写数据目录。服务在端口 8080 提供 `/explorer/` 和只读 API。省略 `SOURCE_URL` 可只读已有数据库。省略 `OTS_CALENDAR` 可在本地关闭提交。
+在仓库根按开发入口安装工具，准备 Rust 1.97.0、wasm32-unknown-unknown 目标和 wasm-bindgen CLI 0.2.130。使用一个独立的可写数据目录。服务在端口 8080 提供 `/explorer/` 和只读 API。省略 `SOURCE_URL` 可停用 Lean4Human 采集器。每个插件有独立地址变量，省略全部来源变量即不再采集。省略 `OTS_CALENDAR` 可在本地关闭提交。
 
 ```sh
 mise exec -- sh web/build.sh
-LOG_DIR=./data SOURCE_URL=https://lean4human.org OTS_CALENDAR=https://a.pool.opentimestamps.org \
+LOG_DIR="${TMPDIR:-/tmp}/lean4human-log-local" SOURCE_URL=https://lean4human.org OTS_CALENDAR=https://a.pool.opentimestamps.org \
   cargo +1.97.0 run --locked --manifest-path api/Cargo.toml
 ```

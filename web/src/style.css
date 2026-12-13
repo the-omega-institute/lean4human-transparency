@@ -63,12 +63,26 @@ main {padding-bottom:48px}
 .action:hover:enabled {background:#004e41;color:white}
 .tablehead {padding:20px 0 10px}
 .rows {border-top:1px solid var(--line)}
-.record {padding:16px 10px;display:grid;align-items:center;gap:12px;grid-template-columns:62px minmax(0,1fr) auto 18px;
+.record {padding:16px 10px;display:grid;align-items:center;gap:12px;grid-template-columns:56px minmax(0,1fr) 18px;
   border-bottom:1px solid var(--line);color:var(--quiet)}
 .record[aria-current=true] {background:#ecf8f4;box-shadow:inset 3px 0 var(--accent);color:var(--accent)}
 .subject b {font-weight:565;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
-.subject small {display:flex;flex-wrap:wrap;gap:0 10px;margin-top:4px;font-size:12px;overflow-wrap:anywhere}
-.verdict {font-size:13px;color:var(--quiet)}
+.subject small {display:flex;gap:0 12px;margin-top:4px;font-size:12px;overflow-wrap:anywhere}
+.subject small span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--accent)}
+.subject time {flex:none}
+.info {overflow-wrap:anywhere}
+.info h3 {margin:20px 0 6px;font-size:21px;font-weight:620;line-height:1.35}
+.info p {margin:0 0 14px;color:var(--quiet)}
+.field {display:grid;align-items:baseline;grid-template-columns:minmax(86px,23%) minmax(0,1fr);gap:10px;
+  padding:12px 0;border-bottom:1px solid var(--line)}
+.field dd {display:block;padding:0;font-size:14px;white-space:pre-wrap}
+.field a {color:var(--accent)}
+.field a:hover bdi {text-decoration:underline}
+.field a small {display:flex;align-items:center;gap:5px;margin-top:3px;font-size:12px}
+.field a svg {width:14px;height:14px}
+.field summary {cursor:pointer;color:var(--accent)}
+.field details[open] summary {margin-bottom:8px}
+.field details[open] summary span:first-child,.field details:not([open]) summary span:last-child {display:none}
 .outcome {gap:13px;padding:14px 16px;margin-block:20px;font-weight:580;border-radius:5px}
 .outcome svg {width:26px;height:26px}
 .pass {background:#eaf8f2;color:#00674e}
@@ -129,11 +143,18 @@ input::file-selector-button {border:0;padding:6px 14px;border-radius:4px;backgro
   .metric strong {font-size:20px}
   .metric>svg {height:32px;width:30px}
   .record {grid-template-columns:42px minmax(0,1fr) 18px;gap:6px}
-  .verdict {display:none}
+  .subject small {display:block}
+  .subject small span {display:block}
+  .info h3 {font-size:18px}
+  .field {grid-template-columns:78px minmax(0,1fr)}
   .line {gap:6px}
   .line h2 {font-size:16px}
   .actions {gap:3px}
   .fields {gap:12px}
   .summary .actions button,.segments button {font-size:13px;padding-inline:7px}
   .line code {font-size:12px}
+}
+@media(max-width:420px){
+  .segments button svg {display:none}
+  .details .line:has(.segments) {flex-wrap:wrap}
 }

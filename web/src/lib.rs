@@ -8,9 +8,110 @@ mod policy;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod selection;
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod display {
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    pub struct Label {
+        pub zh: String,
+        pub en: String,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Field {
+        pub label: Label,
+        pub value: String,
+        pub href: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Presentation {
+        pub title: String,
+        pub subtitle: String,
+        pub fields: Vec<Field>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Details {
+        schema_version: u64,
+        #[serde(rename = "type")]
+        pub kind: String,
+        pub related_id: Option<String>,
+        pub presentation: Presentation,
+    }
+
+    pub struct Event {
+        pub id: String,
+        pub recorded_at: String,
+        pub details: Option<Details>,
+    }
+
+    // verus-boundary 301a0e4103c135fe371b0fe1fc0f9882562861810b7651ec4afe7bd01d4dfcf6 Decode the JSON envelope and call supported for versioned presentation data.
+    pub fn event(entry: &str) -> Event {
+        let mut json = serde_json::from_str::<serde_json::Value>(entry).unwrap_or_default();
+        let details = json
+            .get_mut("data")
+            .and_then(|data| serde_json::from_value::<Details>(data.take()).ok())
+            .filter(|d| {
+                super::selection::supported(
+                    d.schema_version,
+                    !d.kind.trim().is_empty(),
+                    !d.presentation.title.trim().is_empty(),
+                )
+            });
+        Event {
+            id: json["id"].as_str().unwrap_or_default().to_owned(),
+            recorded_at: json["recordedAt"].as_str().unwrap_or_default().to_owned(),
+            details,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::display::event;
     use super::selection::*;
+    #[test]
+    fn a_source_can_publish_labels_and_links_without_browser_specific_fields() {
+        let data = event(
+            r#"{"id":"x:2","recordedAt":"2026-12-01T12:34:56.123Z","data":{"schemaVersion":1,"type":"observation","relatedId":"x:1","presentation":{"title":"A","subtitle":"B","fields":[{"label":{"en":"Source","zh":"来源"},"value":"example","href":"https://example.org/source"}]}}}"#,
+        );
+        assert_eq!(data.id, "x:2");
+        assert_eq!(data.recorded_at, "2026-12-01T12:34:56.123Z");
+        let details = data.details.unwrap();
+        assert_eq!(details.kind, "observation");
+        assert_eq!(details.related_id.as_deref(), Some("x:1"));
+        assert_eq!(details.presentation.title, "A");
+        assert_eq!(details.presentation.subtitle, "B");
+        let field = &details.presentation.fields[0];
+        assert_eq!(field.label.zh, "来源");
+        assert_eq!(field.label.en, "Source");
+        assert_eq!(field.value, "example");
+        assert_eq!(field.href.as_deref(), Some("https://example.org/source"));
+    }
+    #[test]
+    fn an_unknown_or_incomplete_presentation_preserves_the_identifier() {
+        for data in [
+            r#"{}"#,
+            r#"{"schemaVersion":2,"type":"x","presentation":{"title":"A","subtitle":"B","fields":[]}}"#,
+            r#"{"schemaVersion":1,"type":"x","presentation":{"title":"","subtitle":"B","fields":[]}}"#,
+            r#"{"schemaVersion":1,"type":"x","presentation":{"title":"A","subtitle":"B","fields":[{}]}}"#,
+        ] {
+            let item = event(&format!(r#"{{"id":"source:legacy","data":{data}}}"#));
+            assert_eq!(item.id, "source:legacy");
+            assert!(item.details.is_none());
+        }
+        assert!(event("invalid").details.is_none());
+    }
+    #[test]
+    fn external_links_require_https_host_and_no_credentials() {
+        assert!(allow_link(true, true, true));
+        assert!(!allow_link(false, true, true));
+        assert!(!allow_link(true, false, true));
+        assert!(!allow_link(true, true, false));
+    }
     #[test]
     fn history_download_requires_contiguous_nonempty_pages_and_a_fixed_root() {
         assert!(accept_page(0, 0, 0, 0, true));
@@ -46,6 +147,7 @@ mod tests {
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::{
+        display::{Field, event},
         merkle::{self, Checkpoint, Proof, Snapshot},
         selection::*,
     };
@@ -57,7 +159,6 @@ mod browser {
         Globe, Link2, ListTree, Network, RefreshCw, Search, ShieldCheck, X,
     };
     use serde::{Deserialize, de::DeserializeOwned};
-    use serde_json::Value;
     use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
     use wasm_bindgen_futures::{JsFuture, spawn_local};
     use web_sys::{Blob, File, HtmlAnchorElement, HtmlInputElement, Url, window};
@@ -282,6 +383,72 @@ mod browser {
         </span></div>}
     }
 
+    // verus-boundary cd1f323bf8956f75f54f87733381bee6c5fa8111d9ced9b016b2b1d7e3643662 Apply allow_link to browser-parsed URLs and render localized labels as text.
+    fn field_row(field: &Field) -> Html {
+        let label = if zh() {
+            &field.label.zh
+        } else {
+            &field.label.en
+        };
+        let link = field
+            .href
+            .as_ref()
+            .and_then(|text| Url::new(text).ok())
+            .filter(|url| {
+                allow_link(
+                    url.protocol() == "https:",
+                    !url.hostname().is_empty(),
+                    url.username().is_empty() && url.password().is_empty(),
+                )
+            });
+        html! {<div class="field">
+            <dt>{label}</dt>
+            <dd>{if let Some(url)=link {
+                html!{<a href={url.href()} target="_blank" rel="noopener noreferrer" title={url.href()}>
+                    <bdi>{&field.value}</bdi><small><Link2/>{url.host()}</small>
+                </a>}
+            }else if field.value.chars().nth(120).is_some() {
+                html!{<details><summary>
+                    <span>{field.value.chars().take(68).collect::<String>()}{"… "}{t("展开","Show more")}</span>
+                    <span>{t("收起","Show less")}</span>
+                </summary><bdi>{&field.value}</bdi></details>}
+            }else{html!{<bdi>{&field.value}</bdi>}}}</dd>
+        </div>}
+    }
+
+    // verus-boundary 89ad8e06c81216c5d0a638b385379b6591bc2a51012432a7fa7fdc0c4ddd13a8 Render details from the verified entry, falling back to the original text.
+    fn record_info(entry: &str) -> Html {
+        let item = event(entry);
+        html! {<article class="info">
+            if let Some(data)=&item.details {
+                <h3>{&data.presentation.title}</h3>
+                if !data.presentation.subtitle.is_empty(){<p>{&data.presentation.subtitle}</p>}
+            }
+            <dl>
+                if !item.recorded_at.is_empty() {
+                    <div class="field"><dt>{t("收录时间","Recorded")}</dt>
+                    <dd><time datetime={item.recorded_at.clone()}>{item.recorded_at.replace('T'," ").replace('Z'," UTC")}</time></dd></div>
+                }
+                if let Some(data)=&item.details {
+                    {for data.presentation.fields.iter().map(field_row)}
+                    <div class="field"><dt>{t("事件类型","Event type")}</dt><dd><code>{&data.kind}</code></dd></div>
+                }
+                if !item.id.is_empty() { {datum(t("事件 ID","Event ID"),&item.id)} }
+                if let Some(id)=item.details.as_ref().and_then(|data|data.related_id.as_deref()) {
+                    {datum(t("关联事件 ID","Related event ID"),id)}
+                }
+            </dl>
+            if item.details.is_none() {<pre>{entry}</pre>}
+        </article>}
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum View {
+        Details,
+        Inclusion,
+        Original,
+    }
+
     #[derive(Properties, PartialEq)]
     struct DetailProps {
         index: u64,
@@ -290,13 +457,15 @@ mod browser {
         expected: Option<String>,
     }
     #[component]
-    // verus-boundary c1f1a1bc44823e727fbea24f0c35f90ca23c47d14bcc5a6f652e7c4c422e2bba Bind route, HTTP receipt and Merkle verifier to accept_entry before rendering proof steps.
+    // verus-boundary e29c6db3707ded7e7289ce5edc74748e32e23ae2b01b416157c914cefe16be76 Bind route, HTTP receipt and Merkle verifier to accept_entry before rendering proof steps.
     fn Detail(p: &DetailProps) -> Html {
         let data = use_read::<Proof>(Some(format!("inclusion/{}/{}", p.index, p.size)));
-        let raw = use_state(|| false);
+        let view = use_state(|| View::Details);
         let focus = use_state(|| 0usize);
-        let show = raw.clone();
-        let hide = raw.clone();
+        let switch = |target| {
+            let view = view.clone();
+            Callback::from(move |_| view.set(target))
+        };
         let copy_url = format!(
             "{}/explorer/#record/{}/{}",
             window().unwrap().location().origin().unwrap(),
@@ -338,10 +507,13 @@ mod browser {
                 html! {<>
                     {status(valid,false)}
                     <div class="line"><div class="segments">
-                        <button aria-pressed={(!*raw).to_string()} onclick={move |_|hide.set(false)}><Network/>{t("包含证明","Inclusion")}</button>
-                        <button aria-pressed={raw.to_string()} onclick={move |_|show.set(true)}><FileJson/>{t("原始数据","Raw JSON")}</button>
+                        <button aria-pressed={(*view==View::Details).to_string()} onclick={switch(View::Details)}><ListTree/>{t("详情","Details")}</button>
+                        <button aria-pressed={(*view==View::Inclusion).to_string()} onclick={switch(View::Inclusion)}><Network/>{t("包含证明","Inclusion")}</button>
+                        <button aria-pressed={(*view==View::Original).to_string()} onclick={switch(View::Original)}><FileJson/>{t("原文","Raw JSON")}</button>
                     </div><code>{format!("#{}",p.size)}</code></div>
-                    if *raw {
+                    if *view==View::Details && valid {
+                        {record_info(entry)}
+                    } else if *view==View::Original || !valid {
                         <pre>{entry}</pre>
                         {download(entry.clone(),format!("entry-{index}.json"),t("下载原文","Download original"))}
                     } else {
@@ -390,7 +562,7 @@ mod browser {
         hash: String,
     }
     #[component]
-    // verus-boundary 99b1abe8d261186fe0dd728febc80f503f1cee86b0a5b3a90f9c0a8beb63339d Adapt browser history, search and cursor events to the existing paginated read endpoint.
+    // verus-boundary d5309b840005c5168b7f57c7b7950660c4b54f90accbe5a1cc5a4b341f52720c Adapt browser history, search and cursor events to the existing paginated read endpoint.
     fn Records(p: &LogProps) -> Html {
         let text = use_state(String::new);
         let query = use_state(String::new);
@@ -450,7 +622,7 @@ mod browser {
         html! {<div class={classes!("records",pin.is_some().then_some("open"))}>
             <section class="listing">
               <form class="search" {onsubmit}><Search/>
-                <input type="search" value={(*text).clone()} maxlength="256" placeholder={t("题号、提交 SHA 或来源","Problem, commit SHA or source")}
+                <input type="search" value={(*text).clone()} maxlength="256" placeholder={t("搜索标题、事件 ID 或原文","Search title, event ID or content")}
                   oninput={move |e:InputEvent|edit.set(e.target_unchecked_into::<HtmlInputElement>().value())}/>
                 <button type="submit" class="action">{t("搜索","Search")}</button>
               </form>
@@ -461,19 +633,18 @@ mod browser {
               else if let Ok(page)=&result {
                 if page.entries.is_empty(){<p>{t("无匹配记录","No matching records")}</p>}
                 <div class="rows">{for page.entries.iter().map(|row|{
-                    let event=serde_json::from_str::<Value>(&row.entry).unwrap_or_default();
-                    let id=event["id"].as_str().unwrap_or_default();
-                    let source=id.split(':').next().unwrap_or_default();
-                    let subject=event["data"]["problemId"].as_str().unwrap_or(id);
-                    let at=event["recordedAt"].as_str().unwrap_or_default().chars().take(19).collect::<String>().replace("T"," ");
-                    let verdict=match event["data"]["verdict"].as_str() {
-                        Some("proved")=>t("已证明","Proved"), Some("disproved")=>t("已否证","Disproved"), _=>t("事件","Event")
-                    };
+                    let item=event(&row.entry);
+                    let title=item.details.as_ref().map(|d|d.presentation.title.as_str()).unwrap_or(&item.id);
+                    let subtitle=item.details.as_ref().map(|d|d.presentation.subtitle.as_str()).unwrap_or_default();
+                    let at=item.recorded_at.chars().take(19).collect::<String>().replace("T"," ");
                     html!{<a class="record" aria-current={selected.is_some_and(|(i,_)|i==row.index).to_string()} href={format!("#record/{}/{}",row.index,p.size)}>
                        <code>{format!("#{}",row.index)}</code>
-                       <span class="subject"><b title={subject.to_string()}>{subject}</b>
-                         <small>{source}<time>{at}{" UTC"}</time></small></span>
-                       <span class="verdict">{verdict}</span><ChevronRight/>
+                       <span class="subject"><b title={title.to_owned()}>{title}</b>
+                         <small>
+                             if !subtitle.is_empty() {<span title={subtitle.to_owned()}>{subtitle}</span>}
+                             if !at.is_empty() {<time datetime={item.recorded_at.clone()}>{at}{" UTC"}</time>}
+                         </small></span>
+                       <ChevronRight/>
                     </a>}
                 })}</div>
               } else if let Err(view)=&result {{view.clone()}}
@@ -576,7 +747,7 @@ mod browser {
     }
 
     #[component]
-    // verus-boundary 15dc611ef861ed2c7aa187559f3818a3efa62ad2faa3438f823d25d362a97c13 Bind browser file selection and the standalone verification result to the local form.
+    // verus-boundary 19d81b6876fc07a2c8a8d05023dff1d48a48fbe4bbd3556665ea6f85426d5fa7 Bind browser file selection and the standalone verification result to the local form.
     fn Local() -> Html {
         let proof = use_state(|| None::<File>);
         let prev = use_state(|| None::<File>);
@@ -602,8 +773,8 @@ mod browser {
                     busy.set(true);
                     result.set(None);
                     spawn_local(async move {
-                        let verdict = local_proof(file, prior).await;
-                        result.set(Some(verdict));
+                        let checked = local_proof(file, prior).await;
+                        result.set(Some(checked));
                         busy.set(false);
                     });
                 }

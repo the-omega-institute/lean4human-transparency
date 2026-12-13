@@ -158,7 +158,7 @@ async fn read_only_routes_and_web_assets() -> anyhow::Result<()> {
 }
 
 use std::collections::VecDeque;
-use transparency::plugins::{PLUGINS, PageFuture, Plugin, Source, scan};
+use transparency::plugins::{PLUGINS, PageFuture, Plugin, Source};
 
 struct Pages(Mutex<VecDeque<serde_json::Value>>);
 impl Source for Pages {
@@ -195,31 +195,34 @@ async fn source_identity_fields_and_recovery() -> anyhow::Result<()> {
     let pages = Pages(Mutex::new(
         [first.clone(), detail, failed, first, late, tail].into(),
     ));
-    assert!(scan(&pages, &log, PLUGINS).await.is_err());
-    assert_eq!(log.lock().unwrap().checkpoint(None)?.size, 1);
-    scan(&pages, &log, PLUGINS).await?;
-    assert_eq!(log.lock().unwrap().checkpoint(None)?.size, 3);
+    assert!(PLUGINS[0].scan(&pages, &log).await.is_err());
+    assert_eq!(log.lock().unwrap().checkpoint(None)?.size, 2);
+    PLUGINS[0].scan(&pages, &log).await?;
+    assert_eq!(log.lock().unwrap().checkpoint(None)?.size, 6);
     assert!(
         !log.lock()
             .unwrap()
-            .entries(3, 10, "")?
+            .entries(6, 10, "")?
             .to_string()
             .contains("private")
     );
     let plugins = [
         Plugin {
+            url_env: "MOCK_URL",
             name: "wrong",
             collect: |_, sink| {
                 Box::pin(async move { sink.append("lean4human:other", &json!(true)) })
             },
         },
         Plugin {
+            url_env: "MOCK_URL",
             name: "independent",
             collect: |_, sink| Box::pin(async move { sink.append("independent:2", &json!(true)) }),
         },
     ];
-    assert!(scan(&pages, &log, &plugins).await.is_err());
-    assert_eq!(log.lock().unwrap().checkpoint(None)?.size, 4);
+    assert!(plugins[0].scan(&pages, &log).await.is_err());
+    plugins[1].scan(&pages, &log).await?;
+    assert_eq!(log.lock().unwrap().checkpoint(None)?.size, 7);
     Ok(())
 }
 
@@ -269,6 +272,108 @@ fn independent_seven_leaf_rfc9162_path() {
 }
 
 #[tokio::test]
+async fn observations_preserve_old_leaves_and_track_reversions() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let mut log = Ledger::open(dir.path())?;
+    let digest = "1".repeat(64);
+    let sha = "a".repeat(40);
+    let event = format!("lean4human:22:{digest}:{sha}");
+    log.append(
+        &event,
+        &json!({"problemId":"L4H-10","repositoryId":"22","targetDigest":digest,
+        "proofSha":sha,"verdict":"proved","runId":"23","runAttempt":1,"pullRequestNumber":"12"}),
+    )?;
+    let pinned = log.checkpoint(None)?;
+    let log = Arc::new(Mutex::new(log));
+    let catalog = json!({"path":"/api/v1/problems?tag.status=proved&tag.status=disproved&limit=50",
+        "page":{"problems":[{"problemId":"L4H-10","status":"proved"}],"nextBefore":null}});
+    let detail = json!({"path":"/api/v1/problems/L4H-10","page":{
+        "problemId":"L4H-10","title":"Prime example","source":"Reference","leanStatement":"theorem p : True",
+        "publishedAt":"2026-01-01T00:00:00Z",
+        "target":{"digest":digest,"baselineSha":"b".repeat(40),"id":"p"},
+        "repository":{"id":"22","url":"https://github.com/example/problem"},
+        "proofs":[{"proofSha":sha,"runId":"23","runAttempt":1,"pullRequestNumber":"12",
+                "pullRequestCreatedAt":"2026-01-02T00:00:00Z","author":{"githubId":"42","login":"public","email":"private"},
+                "commitUrl":"https://github.com/other/wrong","runUrl":"http://invalid.example"}],
+        "acceptedSolution":{"pullRequestNumber":"14","mergeSha":"d".repeat(40),"githubId":"43","login":"other"},
+        "disproofs":[],"nextProofBefore":null,"nextDisproofBefore":null}});
+    let mut missing = detail.clone();
+    let page = &mut missing["page"];
+    page["acceptedSolution"] = json!(null);
+    page["repository"]["url"] = json!("https://user@github.com/test/repo");
+    page["proofs"][0] =
+        json!({"proofSha":sha,"runId":null,"runAttempt":null,"pullRequestNumber":null});
+    let mut changed = detail.clone();
+    changed["page"]["proofs"][0]["runAttempt"] = json!(2);
+    let mut conflict = detail.clone();
+    conflict["page"]["disproofs"] = conflict["page"]["proofs"].take();
+    conflict["page"]["proofs"] = json!([]);
+    for (page, expected, ok) in [
+        (detail.clone(), 2, true),
+        (detail.clone(), 2, true),
+        (changed, 3, true),
+        (missing, 4, true),
+        (detail, 5, true),
+        (conflict, 5, false),
+    ] {
+        let pages = Pages(Mutex::new([catalog.clone(), page].into()));
+        assert_eq!(PLUGINS[0].scan(&pages, &log).await.is_ok(), ok);
+        assert_eq!(log.lock().unwrap().checkpoint(None)?.size, expected);
+    }
+    let ledger = log.lock().unwrap();
+    assert_eq!(ledger.checkpoint(Some(1))?, pinned);
+    assert!(verify(&ledger.consistency(1, 5)?, &pinned));
+    let records: Snapshot = serde_json::from_value(ledger.snapshot(5, 0, 10)?)?;
+    assert!(verify_snapshot(
+        std::slice::from_ref(&records),
+        &ledger.checkpoint(None)?
+    ));
+    let observations = records.entries[1..]
+        .iter()
+        .map(|row| serde_json::from_str::<serde_json::Value>(&row.entry))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_ne!(observations[0]["id"], observations[3]["id"]);
+    let data = &observations[0]["data"];
+    assert_eq!(data, &observations[3]["data"]);
+    assert_eq!(data["schemaVersion"], 1);
+    assert_eq!(data["type"], "proof.observed");
+    assert_eq!(data["relatedId"], event);
+    let display = &data["presentation"];
+    assert_eq!(display["title"], "Prime example");
+    let mut facts = std::collections::BTreeMap::new();
+    for field in display["fields"].as_array().unwrap() {
+        let key = field["key"].as_str().expect("stable field name");
+        assert!(facts.insert(key, &field["value"]).is_none());
+    }
+    assert_eq!(facts["pullRequestNumber"], "12");
+    assert_eq!(facts["acceptedSolution.pullRequestNumber"], "14");
+    assert_eq!(facts["author.githubId"], "42");
+    assert_eq!(facts["verdict"], "proved");
+    let text = display.to_string();
+    for part in [
+        "theorem p : True",
+        "Reference",
+        "public",
+        "42",
+        "2026-01-02T00:00:00Z",
+        "https://github.com/example/problem/pull/12",
+        "https://github.com/example/problem/pull/14",
+        "https://github.com/example/problem/actions/runs/23/attempts/1",
+    ] {
+        assert!(text.contains(part), "{part}");
+    }
+    assert!(
+        !text.contains("private")
+            && !text.contains("other/wrong")
+            && !text.contains("invalid.example")
+    );
+    let incomplete = observations[2]["data"]["presentation"].to_string();
+    assert!(incomplete.contains("Unknown"));
+    assert!(!incomplete.contains("href") && !incomplete.contains("public"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn simultaneous_verdict_cursors_end_independently() -> anyhow::Result<()> {
     let dir = tempdir()?;
     let log = Arc::new(Mutex::new(Ledger::open(dir.path())?));
@@ -307,10 +412,10 @@ async fn simultaneous_verdict_cursors_end_independently() -> anyhow::Result<()> 
         ]
         .into(),
     ));
-    scan(&pages, &log, PLUGINS).await?;
+    PLUGINS[0].scan(&pages, &log).await?;
     assert!(pages.0.lock().unwrap().is_empty());
     let ledger = log.lock().unwrap();
-    assert_eq!(ledger.checkpoint(None)?.size, 5);
+    assert_eq!(ledger.checkpoint(None)?.size, 10);
     for (index, (sha, verdict)) in [
         ("f", "proved"),
         ("e", "disproved"),
@@ -321,7 +426,7 @@ async fn simultaneous_verdict_cursors_end_independently() -> anyhow::Result<()> 
     .into_iter()
     .enumerate()
     {
-        let Proof::Inclusion { entry, .. } = ledger.inclusion(index as u64, 5)? else {
+        let Proof::Inclusion { entry, .. } = ledger.inclusion(index as u64 * 2, 10)? else {
             panic!()
         };
         let parsed: serde_json::Value = serde_json::from_str(&entry)?;
@@ -342,7 +447,7 @@ async fn invalid_problem_and_nonadvancing_page_do_not_repeat() {
       json!({"path":"/api/v1/problems/L4H-10","page":{"problemId":"L4H-11","repository":{"id":"1"},"target":{"digest":"c".repeat(64)}}}),
       json!({"path":format!("{catalog}&before=L4H-10"),"page":page})
     ].into()));
-    assert!(scan(&pages, &log, PLUGINS).await.is_err());
+    assert!(PLUGINS[0].scan(&pages, &log).await.is_err());
     assert_eq!(log.lock().unwrap().checkpoint(None).unwrap().size, 0);
     assert!(pages.0.lock().unwrap().is_empty());
 }
