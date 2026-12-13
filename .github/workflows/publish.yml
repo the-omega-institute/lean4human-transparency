@@ -1,0 +1,157 @@
+name: Publish transparency
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+permissions:
+  contents: read
+
+jobs:
+  files:
+    uses: ./.github/workflows/file-checks.yml
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ steps.delta.outputs.image }}
+      tree: ${{ steps.delta.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sh .chrono-harness/ci/bootstrap.sh
+      - id: delta
+        env:
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
+            BEFORE=$(git rev-parse HEAD^1)
+          fi
+          changes=$(bash .chrono-harness/ci/app-jobs.sh "$BEFORE" "$GITHUB_SHA")
+          echo "image=$(jq -r '.api or .infra or .web' <<< "$changes")" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+  container:
+    needs: select
+    if: needs.select.outputs.image == 'true' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and start isolated service
+        run: |
+          docker build -t log:tested .
+          docker run -d --name log --network none --tmpfs /data:uid=65532,gid=65532,mode=0700 \
+            -e SOURCE_URL=https://localhost:1 log:tested
+          timeout 30 bash -c 'grep -qm1 "\"publicKey\"" < <(docker logs -f log)'
+          docker exec log wget -qO- http://127.0.0.1:8080/v1/checkpoint | jq -e '.size==0'
+          docker exec log wget -qO- http://127.0.0.1:8080/explorer/ | grep 'id="root"'
+      - if: failure()
+        run: docker logs log
+      - if: github.event_name == 'push'
+        run: docker save -o image.tar log:tested
+      - id: save
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: image.tar
+          name: image-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: error
+
+  check:
+    name: ${{ github.event_name == 'pull_request' && 'check' || 'App checks' }}
+    needs: [files, select, container]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '.select.result == "success" and .files.result == "success" and
+            .container.result == (if .select.outputs.image == "true" and env.GITHUB_REF != "refs/heads/main" then "success" else "skipped" end)' <<< "$RESULTS"
+
+  publish:
+    if: "!cancelled() && github.event_name == 'push' && github.ref_name == 'dev' && needs.check.result == 'success' && needs.container.result == 'success'"
+    needs: [check,container]
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+      contents: read
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.container.outputs.artifact }}
+          merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        run: |
+          docker load -i image.tar
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-app:$GITHUB_SHA"
+          docker tag log:tested "$image"
+          docker push "$image"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
+          echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: [check,select,publish]
+    if: >-
+      !cancelled() && github.event_name == 'push' && needs.check.result == 'success' &&
+      needs.select.outputs.image == 'true' && (github.ref_name == 'main' || needs.publish.result == 'success')
+    runs-on: ubuntu-24.04
+    environment: ${{ github.ref_name == 'dev' && 'staging' || 'production' }}
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TREE: ${{ needs.select.outputs.tree }}
+      DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - if: github.ref_name == 'main'
+        name: Promote the exact staging receipt for the merged dev commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD^2)
+          run=$(gh run list --workflow publish.yml --branch dev --event push --commit "$sha" --status success --limit 1 --json databaseId,attempt)
+          id=$(jq -er '.[0].databaseId' <<< "$run")
+          attempt=$(jq -er '.[0].attempt' <<< "$run")
+          gh run download "$id" -n "staging-verified-$attempt" -D staging
+          digest=$(jq -er --arg sha "$sha" --arg run "$id" --arg attempt "$attempt" \
+            'select(.tree == env.TREE and .sha == $sha and .run == $run and .attempt == $attempt) | .digest' staging/verified.json)
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+      - name: Apply and verify chrono-cd rollout
+        env:
+          CD_PROJECT: ${{ vars.CD_PROJECT }}
+          CD_APP: ${{ vars.CD_APP }}
+          CD_ORG: ${{ github.ref_name == 'dev' && vars.STAGING_CD_ORG || vars.CD_ORG }}
+          CHRONO_CD_API_KEY: ${{ secrets.CHRONO_CD_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$GITHUB_REF_NAME" --jq .commit.sha)" = "$GITHUB_SHA"
+          node infra/deploy.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: verified.json
+          name: ${{ github.ref_name == 'dev' && 'staging' || 'production' }}-verified-${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: error

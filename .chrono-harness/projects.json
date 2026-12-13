@@ -1,0 +1,159 @@
+{
+  "schema_version": 2,
+  "status": "active",
+  "owners": [
+    "host",
+    "api",
+    "web",
+    "infra",
+    "api-tests",
+    "web-tests",
+    "infra-tests"
+  ],
+  "projects": [
+    {
+      "id": "api",
+      "kind": "production",
+      "root": "api",
+      "language": "typescript",
+      "test_project": "api-tests",
+      "actions": {
+        "start": {
+          "operation": "start.api",
+          "tool": "mise",
+          "argv": [
+            "exec",
+            "node@24",
+            "--",
+            "node",
+            "api/main.ts"
+          ]
+        }
+      }
+    },
+    {
+      "id": "api-tests",
+      "kind": "test",
+      "language": "typescript",
+      "tests_for": "api",
+      "actions": {
+        "execute": {
+          "operation": "test.api",
+          "tool": "mise",
+          "argv": [
+            "exec",
+            "node@24",
+            "--",
+            "node",
+            "--test",
+            "api/ledger.test.ts",
+            "api/merkle.test.ts",
+            "api/server.test.ts",
+            "api/main.test.ts",
+            "plugins/source.test.ts"
+          ]
+        }
+      }
+    },
+    {
+      "id": "web",
+      "kind": "production",
+      "root": "web",
+      "language": "typescript",
+      "test_project": "web-tests",
+      "actions": {
+        "install": {
+          "operation": "prepare.web",
+          "tool": "mise",
+          "argv": [
+            "exec",
+            "node@24",
+            "--",
+            "npm",
+            "ci",
+            "--prefix",
+            "web"
+          ]
+        },
+        "build": {
+          "operation": "build.web",
+          "tool": "mise",
+          "argv": [
+            "exec",
+            "node@24",
+            "--",
+            "npm",
+            "run",
+            "build",
+            "--prefix",
+            "web"
+          ]
+        }
+      },
+      "manifest": "web/package.json",
+      "lockfile": "web/package-lock.json"
+    },
+    {
+      "id": "web-tests",
+      "kind": "test",
+      "language": "typescript",
+      "tests_for": "web",
+      "actions": {
+        "execute": {
+          "operation": "test.web",
+          "tool": "mise",
+          "argv": [
+            "exec",
+            "node@24",
+            "--",
+            "npm",
+            "test",
+            "--prefix",
+            "web"
+          ]
+        }
+      }
+    },
+    {
+      "id": "infra",
+      "kind": "production",
+      "root": "infra",
+      "language": "typescript",
+      "test_project": "infra-tests",
+      "actions": {
+        "deploy": {
+          "operation": "deploy.infra",
+          "tool": "mise",
+          "argv": [
+            "exec",
+            "node@24",
+            "--",
+            "node",
+            "infra/deploy.ts"
+          ]
+        }
+      }
+    },
+    {
+      "id": "infra-tests",
+      "kind": "test",
+      "language": "typescript",
+      "tests_for": "infra",
+      "actions": {
+        "execute": {
+          "operation": "test.infra",
+          "tool": "mise",
+          "argv": [
+            "exec",
+            "node@24",
+            "--",
+            "node",
+            "--test",
+            "infra/deploy.test.ts"
+          ]
+        }
+      }
+    }
+  ],
+  "scripts": []
+}

@@ -1,0 +1,13 @@
+**
+!api/
+!api/*.ts
+!plugins/
+!plugins/*.ts
+!web/
+!web/index.html
+!web/package*.json
+!web/tsconfig.json
+!web/src/
+!web/src/**
+**/*.test.ts
+!web/src/verify.test.ts

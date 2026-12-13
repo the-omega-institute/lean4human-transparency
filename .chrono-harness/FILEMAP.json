@@ -1,0 +1,114 @@
+{
+  "schema_version": 2,
+  "status": "active",
+  "cost_models": {
+    "unmeasured": {
+      "cpu_ms": null,
+      "wall_ms": null,
+      "peak_rss_bytes": null,
+      "io_bytes": null,
+      "basis": "unknown"
+    }
+  },
+  "files": [
+    {"path":".chrono-harness/.gitignore","owner":"host","surface":"membership","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/FILEMAP.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/USAGE.zh.md","owner":"host","surface":"documentation","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/app-template.json","owner":"host","surface":"documentation","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/ci/app-jobs.sh","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"},{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"},{"kind":"runtime-input","to":"project:infra"},{"kind":"test-execution","to":"test:infra-tests"}]},
+    {"path":".chrono-harness/ci/bootstrap.sh","owner":"host","surface":"product","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/ci/check.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/ci/github.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/config.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/install-tools.sh","owner":"host","surface":"product","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/judges.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/licenses/methodology-attribution.md","owner":"host","surface":"documentation","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/licenses/methodology-attribution.zh.md","owner":"host","surface":"documentation","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/licenses/trureturing-Apache-2.0.txt","owner":"host","surface":"documentation","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/pr-policy.json","owner":"host","surface":"membership","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/projects.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/rules.json","owner":"host","surface":"instruction-policy","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/setup.sh","owner":"host","surface":"product","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/template-answers.yml","owner":"host","surface":"membership","cost":"unmeasured","edges":[]},
+    {"path":".chrono-harness/workflow.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".chrono-harness/worktree.json","owner":"host","surface":"judge-policy","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".config/mise/conf.d/.gitignore","owner":"host","surface":"membership","cost":"unmeasured","edges":[]},
+    {"path":".config/mise/conf.d/chrono-harness.toml","owner":"host","surface":"membership","cost":"unmeasured","edges":[]},
+    {"path":".config/mise/conf.d/selected-chrono-harness.toml","owner":"host","surface":"membership","cost":"unmeasured","edges":[]},
+    {"path":".config/mise/conf.d/template-bootstrap.toml","owner":"host","surface":"product","cost":"unmeasured","edges":[]},
+    {"path":".dockerignore","owner":"host","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"},{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":".github/roadmap.cjs","owner":"host","surface":"product","cost":"unmeasured","edges":[]},
+    {"path":".github/workflows/file-checks.yml","owner":"host","surface":"membership","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":".github/workflows/issue-roadmap.yml","owner":"host","surface":"product","cost":"unmeasured","edges":[]},
+    {"path":".github/workflows/publish.yml","owner":"host","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"},{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"},{"kind":"runtime-input","to":"project:infra"},{"kind":"test-execution","to":"test:infra-tests"}]},
+    {"path":".gitignore","owner":"host","surface":"product","cost":"unmeasured","edges":[]},
+    {"path":"AGENTS.md","owner":"host","surface":"instruction-policy","cost":"unmeasured","edges":[],"symlink":"CLAUDE.md"},
+    {"path":"CLAUDE.md","owner":"host","surface":"instruction-policy","cost":"unmeasured","edges":[]},
+    {"path":"Dockerfile","owner":"host","surface":"documentation","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"},{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"README.md","owner":"host","surface":"documentation","cost":"unmeasured","edges":[],"verification":{"role":"data","roots":[]}},
+    {"path":"api/ledger.test.ts","owner":"api-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/ledger.ts","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/main.test.ts","owner":"api-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/main.ts","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/merkle.test.ts","owner":"api-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/merkle.ts","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/server.test.ts","owner":"api-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/server.ts","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/verify.ts","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"docs/architecture.zh.md","owner":"host","surface":"documentation","cost":"unmeasured","edges":[]},
+    {"path":"infra/credentials.sh","owner":"infra","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:infra"},{"kind":"test-execution","to":"test:infra-tests"}]},
+    {"path":"infra/deploy.test.ts","owner":"infra-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:infra-tests"}]},
+    {"path":"infra/deploy.ts","owner":"infra","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:infra"},{"kind":"test-execution","to":"test:infra-tests"}]},
+    {"path":"plugins/index.ts","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"plugins/source.test.ts","owner":"api-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"plugins/source.ts","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"web/index.html","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/package-lock.json","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/package.json","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/main.tsx","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/style.css","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/verify.test.ts","owner":"web-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/verify.ts","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/tsconfig.json","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]}
+  ],
+  "project_edges": [],
+  "execution_plans": {
+    "test:api-tests": {
+      "operations": [
+        "test.api"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:web-tests": {
+      "operations": [
+        "prepare.web",
+        "test.web",
+        "build.web"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    },
+    "test:infra-tests": {
+      "operations": [
+        "test.infra"
+      ],
+      "timeout_seconds": 600,
+      "output_limit_bytes": 2097152
+    }
+  },
+  "test_costs": [
+    {
+      "test": "api-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "web-tests",
+      "cost": "unmeasured"
+    },
+    {
+      "test": "infra-tests",
+      "cost": "unmeasured"
+    }
+  ]
+}
