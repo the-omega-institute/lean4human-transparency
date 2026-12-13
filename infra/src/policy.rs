@@ -59,6 +59,11 @@ pub fn source_setting(named: bool, https: bool, origin: bool) -> bool {
     named && https && origin
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (length == 8 && valid)))]
+pub fn fingerprint(length: usize, valid: bool) -> bool {
+    length == 8 && valid
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures
     r == (if allowed && fixed { Some(same) } else { None }),
 ))]

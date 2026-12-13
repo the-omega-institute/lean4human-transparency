@@ -32,10 +32,11 @@ ots verify root-7.txt.ots
 
 ## 本地启动
 
-在仓库根按开发入口安装工具，准备 Rust 1.97.0、wasm32-unknown-unknown 目标和 wasm-bindgen CLI 0.2.130。使用一个独立的可写数据目录。服务在端口 8080 提供 `/explorer/` 和只读 API。省略 `SOURCE_URL` 可停用 Lean4Human 采集器。每个插件有独立地址变量，省略全部来源变量即不再采集。省略 `OTS_CALENDAR` 可在本地关闭提交。
+在仓库根按开发入口安装工具，准备 Rust 1.97.0。React 浏览器由 Vite 构建成静态文件，Node 只在开发和构建时使用。使用一个独立的可写数据目录。服务在端口 8080 提供 `/explorer/` 和只读 API。省略 `SOURCE_URL` 可停用 Lean4Human 采集器。每个插件有独立地址变量，省略全部来源变量即不再采集。省略 `OTS_CALENDAR` 可在本地关闭提交。
 
 ```sh
-mise exec -- sh web/build.sh
+mise exec node@24.22.3 -- npm ci --prefix web
+mise exec node@24.22.3 -- npm run build --prefix web
 LOG_DIR="${TMPDIR:-/tmp}/lean4human-log-local" SOURCE_URL=https://lean4human.org OTS_CALENDAR=https://a.pool.opentimestamps.org \
   cargo +1.97.0 run --locked --manifest-path api/Cargo.toml
 ```

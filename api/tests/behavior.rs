@@ -96,13 +96,13 @@ async fn read_only_routes_and_web_assets() -> anyhow::Result<()> {
     let dist = dir.path().join("dist");
     std::fs::create_dir_all(dist.join("assets"))?;
     std::fs::write(dist.join("index.html"), "app")?;
-    std::fs::write(dist.join("assets/log_web_bg.wasm"), b"\0asm")?;
     let app = router(log.clone(), dist);
     for (uri, accept, code) in [
         ("/", "*/*", 200),
         ("/", "text/html", 200),
         ("/explorer/", "*/*", 200),
-        ("/assets/log_web_bg.wasm", "*/*", 200),
+        ("/explorer", "text/html", 200),
+        ("/", "text/html;q=0", 200),
         ("/assets/../log.sqlite", "*/*", 404),
         ("/assets/%2e%2e%2flog.sqlite", "*/*", 404),
         ("/v1/snapshot/1?limit=2", "*/*", 200),
@@ -128,11 +128,24 @@ async fn read_only_routes_and_web_assets() -> anyhow::Result<()> {
             )
             .await?;
         assert_eq!(response.status(), code, "{uri}");
-        if uri.ends_with(".wasm") {
-            assert_eq!(response.headers()["content-type"], "application/wasm")
+        let html = accept == "text/html" || uri == "/explorer/";
+        if code == 200 {
+            assert_eq!(
+                response.headers()["cache-control"],
+                if html { "no-cache" } else { "no-store" }
+            );
+            assert_eq!(
+                response.headers()["content-type"],
+                if html {
+                    "text/html; charset=utf-8"
+                } else {
+                    "application/json"
+                }
+            );
+            assert_eq!(response.headers()["vary"], "Accept");
         }
         let bytes = to_bytes(response.into_body(), 10_000).await?;
-        if accept == "text/html" || uri == "/explorer/" {
+        if html {
             assert_eq!(bytes, "app")
         }
         if uri.starts_with("/v1/entries") && code == 200 {
@@ -154,6 +167,101 @@ async fn read_only_routes_and_web_assets() -> anyhow::Result<()> {
             .status(),
         405
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn fingerprinted_assets_and_fresh_html() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let log: Shared = Arc::new(Mutex::new(Ledger::open(dir.path())?));
+    let dist = dir.path().join("dist");
+    let assets = dist.join("assets");
+    std::fs::create_dir_all(&assets)?;
+    let app = router(log, dist.clone());
+    for (path, name, mime) in [
+        ("/", "index-aB0_Xy-z.js", "text/javascript; charset=utf-8"),
+        (
+            "/explorer/",
+            "index-1B_4-xyZ.css",
+            "text/css; charset=utf-8",
+        ),
+        (
+            "/",
+            "proof-worker--zY9Q43_.js",
+            "text/javascript; charset=utf-8",
+        ),
+    ] {
+        std::fs::write(dist.join("index.html"), name)?;
+        std::fs::write(assets.join(name), name)?;
+        let html = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("accept", "text/html")
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(html.headers()["cache-control"], "no-cache");
+        assert_eq!(to_bytes(html.into_body(), 1024).await?, name);
+        let response = app
+            .clone()
+            .oneshot(Request::get(format!("/assets/{name}")).body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), 200, "{name}");
+        assert_eq!(response.headers()["content-type"], mime);
+        assert_eq!(
+            response.headers()["cache-control"],
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(to_bytes(response.into_body(), 1024).await?, name);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejects_existing_unversioned_invalid_or_escaping_assets() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let log: Shared = Arc::new(Mutex::new(Ledger::open(dir.path())?));
+    let dist = dir.path().join("dist");
+    let assets = dist.join("assets");
+    std::fs::create_dir_all(assets.join("nested"))?;
+    let app = router(log, dist.clone());
+    for name in [
+        "style.css",
+        "log_web.js",
+        "log_web_bg.wasm",
+        "index-1234567.js",
+        "index-123456789.js",
+        "-12345678.js",
+        "index-12345678.js.map",
+        "index-12345678.wasm",
+        "index-12345678.html",
+        "index-1234.678.css",
+        "index-12345%67.js",
+        "index-12345678.JS",
+        "nested/index-12345678.js",
+        "../index-12345678.js",
+        "%2e%2e%2findex-12345678.js",
+    ] {
+        std::fs::write(assets.join(name), "must not be served")?;
+        let response = app
+            .clone()
+            .oneshot(Request::get(format!("/assets/{name}")).body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), 404, "{name}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            dir.path().join("log.sqlite"),
+            assets.join("index-abcdefgh.js"),
+        )?;
+        let response = app
+            .oneshot(Request::get("/assets/index-abcdefgh.js").body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), 404);
+    }
     Ok(())
 }
 

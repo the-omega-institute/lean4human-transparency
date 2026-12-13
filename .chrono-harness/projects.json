@@ -147,67 +147,57 @@
       "id": "web",
       "kind": "production",
       "root": "web",
-      "language": "rust",
+      "language": "typescript",
       "test_project": "web-tests",
       "actions": {
-        "build": {
-          "operation": "build.web",
-          "tool": "sh",
+        "install": {
+          "operation": "prepare.web",
+          "tool": "mise",
           "argv": [
-            "web/build.sh"
-          ]
-        },
-        "rust_contracts": {
-          "operation": "validate.web-rust-contracts",
-          "tool": "chrono-judge-registration",
-          "argv": [
-            "rust-contracts",
-            ".chrono-harness/config.json",
+            "exec",
+            "node@24.22.3",
+            "--",
+            "npm",
+            "ci",
+            "--prefix",
             "web"
           ]
         },
-        "verify_policy": {
-          "operation": "verify.web",
-          "tool": "verus",
+        "build": {
+          "operation": "build.web",
+          "tool": "mise",
           "argv": [
-            "--crate-type=lib",
-            "--no-cheating",
-            "--no-external-by-default",
-            "--num-threads",
-            "2",
-            "--output-json",
-            "--compile",
-            "--emit=link=.chrono-harness/state/verify.web.rlib,dep-info=.chrono-harness/state/verify.web.rlib.d",
-            "web/src/policy.rs",
-            "-o",
-            ".chrono-harness/state/verify.web.rlib",
-            "-Zchecksum-hash-algorithm=sha256"
-          ],
-          "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
-          }
+            "exec",
+            "node@24.22.3",
+            "--",
+            "npm",
+            "run",
+            "build",
+            "--prefix",
+            "web"
+          ]
         }
-      }
+      },
+      "manifest": "web/package.json",
+      "lockfile": "web/package-lock.json"
     },
     {
       "id": "web-tests",
       "kind": "test",
-      "language": "rust",
+      "language": "typescript",
       "tests_for": "web",
       "actions": {
         "execute": {
           "operation": "test.web",
-          "tool": "rustup",
+          "tool": "mise",
           "argv": [
-            "run",
-            "--install",
-            "1.97.0",
-            "cargo",
+            "exec",
+            "node@24.22.3",
+            "--",
+            "npm",
             "test",
-            "--locked",
-            "--manifest-path",
-            "web/Cargo.toml"
+            "--prefix",
+            "web"
           ]
         }
       }

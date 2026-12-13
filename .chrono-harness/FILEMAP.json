@@ -53,8 +53,8 @@
     {"path":"api/src/ledger.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
     {"path":"api/src/lib.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
     {"path":"api/src/main.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
-    {"path":"api/src/merkle.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"},{"kind":"runtime-input","to":"file:web/src/lib.rs"}]},
-    {"path":"api/src/policy.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"},{"kind":"runtime-input","to":"file:web/src/lib.rs"}],"verification":{"role":"program","roots":[{"path":"api/src/policy.rs","operation":"verify.api"}]}},
+    {"path":"api/src/merkle.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
+    {"path":"api/src/policy.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}],"verification":{"role":"program","roots":[{"path":"api/src/policy.rs","operation":"verify.api"}]}},
     {"path":"api/src/server.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
     {"path":"api/tests/anchor.rs","owner":"api-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:api-tests"}]},
     {"path":"api/tests/behavior.rs","owner":"api-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:api-tests"}]},
@@ -71,13 +71,16 @@
     {"path":"plugins/lean4human_policy.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}],"verification":{"role":"program","roots":[{"path":"plugins/lean4human_policy.rs","operation":"verify.lean4human"}]}},
     {"path":"plugins/mod.rs","owner":"api","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:api"},{"kind":"test-execution","to":"test:api-tests"}]},
     {"path":"plugins/sources.json","owner":"infra","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:infra"},{"kind":"test-execution","to":"test:infra-tests"}]},
-    {"path":"web/Cargo.lock","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
-    {"path":"web/Cargo.toml","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
-    {"path":"web/build.sh","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
     {"path":"web/index.html","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
-    {"path":"web/src/lib.rs","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
-    {"path":"web/src/policy.rs","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}],"verification":{"role":"program","roots":[{"path":"web/src/policy.rs","operation":"verify.web"}]}},
-    {"path":"web/src/style.css","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]}
+    {"path":"web/package-lock.json","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/package.json","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/display.test.ts","owner":"web-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/display.ts","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/main.tsx","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/style.css","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/verify.test.ts","owner":"web-tests","surface":"test","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/src/verify.ts","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]},
+    {"path":"web/tsconfig.json","owner":"web","surface":"product","cost":"unmeasured","edges":[{"kind":"runtime-input","to":"project:web"},{"kind":"test-execution","to":"test:web-tests"}]}
   ],
   "project_edges": [],
   "execution_plans": {
@@ -94,9 +97,9 @@
     },
     "test:web-tests": {
       "operations": [
-        "validate.web-rust-contracts",
+        "prepare.web",
         "test.web",
-        "verify.web"
+        "build.web"
       ],
       "timeout_seconds": 600,
       "output_limit_bytes": 2097152

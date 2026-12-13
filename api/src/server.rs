@@ -31,7 +31,7 @@ fn number(text: &str) -> Option<u64> {
         .filter(|n| policy::route_number(*n, n.to_string() == text))
 }
 
-// verus-boundary 0d9515a809db483858e80c8c2021d7a27a7fbeb4184efb0f7df8ff3998e9fe8b Decode Axum queries and Accept headers, apply verified bounds and return SQLite results or web assets.
+// verus-boundary 305bc6ddfb623fc1a4f6d82c5fdbe200e957f916cd178e0f36f4d1d4f3e1164c Decode HTTP requests, apply asset and asset_byte before filesystem IO, and validate SQLite page bounds.
 async fn handle(
     State((log, dist)): State<(Shared, PathBuf)>,
     uri: Uri,
@@ -56,21 +56,50 @@ async fn handle(
             })
         });
     let file = match path {
-        "/" if html => Some(("index.html", "text/html; charset=utf-8")),
-        "/explorer" | "/explorer/" => Some(("index.html", "text/html; charset=utf-8")),
-        "/assets/style.css" => Some(("assets/style.css", "text/css; charset=utf-8")),
-        "/assets/log_web.js" => Some(("assets/log_web.js", "text/javascript; charset=utf-8")),
-        "/assets/log_web_bg.wasm" => Some(("assets/log_web_bg.wasm", "application/wasm")),
+        "/" if html => Some(("index.html", "text/html; charset=utf-8", "no-cache")),
+        "/explorer" | "/explorer/" => Some(("index.html", "text/html; charset=utf-8", "no-cache")),
+        _ if path.starts_with("/assets/") => {
+            let file = &path[1..];
+            let (stem, ext) = file["assets/".len()..]
+                .rsplit_once('.')
+                .ok_or(StatusCode::NOT_FOUND)?;
+            // Vite's eight-byte URL-safe digest can itself contain hyphens.
+            if !policy::asset(
+                stem.len(),
+                stem.bytes().rev().nth(8) == Some(b'-'),
+                stem.bytes().all(policy::asset_byte),
+                ext == "js",
+                ext == "css",
+            ) {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            let mime = if ext == "js" {
+                "text/javascript; charset=utf-8"
+            } else {
+                "text/css; charset=utf-8"
+            };
+            Some((file, mime, "public, max-age=31536000, immutable"))
+        }
         _ => None,
     };
-    if let Some((file, mime)) = file {
-        let bytes = tokio::fs::read(dist.join(file))
+    if let Some((file, mime, cache)) = file {
+        let root = tokio::fs::canonicalize(&dist)
+            .await
+            .map_err(|_| StatusCode::NOT_FOUND)?;
+        let target = root.join(file);
+        let resolved = tokio::fs::canonicalize(&target)
+            .await
+            .map_err(|_| StatusCode::NOT_FOUND)?;
+        if resolved != target {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let bytes = tokio::fs::read(resolved)
             .await
             .map_err(|_| StatusCode::NOT_FOUND)?;
         return Ok((
             [
                 (header::CONTENT_TYPE, mime),
-                (header::CACHE_CONTROL, "no-cache"),
+                (header::CACHE_CONTROL, cache),
                 (header::VARY, "Accept"),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             ],

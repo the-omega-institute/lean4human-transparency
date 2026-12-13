@@ -4,14 +4,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#ffffff" />
-    <link rel="stylesheet" href="/assets/style.css" />
     <title>Lean4Human Transparency Log</title>
+    <style>
+      #boot {font:600 19px system-ui;color:#152c32;width:93%;max-width:1350px;margin:auto;padding-top:20px}
+      #boot div {margin-top:26px;height:82px;background:#f3f7f7;border-block:1px solid #d9e3e3}
+      #boot p {height:42px;margin:26px 0;background:#f3f7f7;width:56%}
+      #boot p:last-child {width:82%}
+    </style>
+    <script>
+      if (location.hash !== '#verify') {
+        const early = window.firstReads = new Map()
+        const read = path => early.set(path, fetch('/v1/'+path).catch(() => null))
+        read('checkpoint')
+        read('anchors/latest')
+      }
+    </script>
   </head>
   <body>
-    <noscript>请启用 WebAssembly 与脚本。Enable WebAssembly and scripts.</noscript>
-    <script type="module">
-      import init from '/assets/log_web.js'
-      await init()
-    </script>
+    <div id="root"><div id="boot" role="status" aria-busy="true">Lean4Human
+      <div></div><p></p><p></p><p></p>
+    </div></div>
+    <noscript>请启用脚本。Enable JavaScript.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

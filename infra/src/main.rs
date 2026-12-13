@@ -121,7 +121,7 @@ fn plan(t: &Target, expected: &Value, current: &Value) -> Result<bool> {
     .context("unexpected app, owner or service configuration")
 }
 
-// verus-boundary 56353270ef8db1cdb69c89aaa6f489700ce853eb6d4808832d16618e0053e657 Request the rollout using write, generation and ready and store its observed receipt.
+// verus-boundary 68fac282b21a6f6df63dd38d9253f8b6d2b004e722166bacd5390be7715c7f8d Verify rollout identity and fetch the fingerprinted static JS and CSS referenced by the deployed page.
 fn deploy(t: &Target) -> Result<()> {
     let key = env::var("CHRONO_CD_API_KEY")?;
     let digest = env::var("DIGEST")?;
@@ -203,7 +203,32 @@ fn deploy(t: &Target) -> Result<()> {
         .send()?
         .error_for_status()?
         .text()?;
-    ensure!(page.contains("log_web.js"), "missing WASM explorer");
+    for (attribute, suffix) in [("src", ".js"), ("href", ".css")] {
+        let marker = format!(r#"{attribute}="/assets/index-"#);
+        let asset = page
+            .split_once(&marker)
+            .and_then(|(_, tail)| tail.split_once('"'))
+            .map(|(name, _)| name)
+            .context("missing explorer asset")?;
+        let hash = asset
+            .strip_suffix(suffix)
+            .context("unexpected explorer asset")?;
+        ensure!(
+            policy::fingerprint(
+                hash.len(),
+                hash.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            ),
+            "invalid asset name"
+        );
+        let response = client
+            .get(format!("{origin}/assets/index-{asset}"))
+            .send()?;
+        ensure!(
+            response.status().is_success() && !response.bytes()?.is_empty(),
+            "missing asset bytes"
+        );
+    }
     let receipt = json!({"sha":env::var("GITHUB_SHA")?,"tree":env::var("TREE")?,"run":env::var("GITHUB_RUN_ID")?,
         "attempt":env::var("GITHUB_RUN_ATTEMPT")?,"origin":origin,"generation":actual,"digest":digest});
     fs::write("verified.json", receipt.to_string())?;
