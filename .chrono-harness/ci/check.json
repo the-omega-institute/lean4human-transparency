@@ -1,0 +1,65 @@
+{
+  "schema": "chrono-ci-check/v3",
+  "judge": {
+    "program": ".chrono-harness/bin/chrono-judge-ci",
+    "args": [],
+    "timeout_seconds": 2400,
+    "output_limit_bytes": 8388608
+  },
+  "report_path": ".chrono-harness/state/collection/check.json",
+  "policy": {
+    "adoption_base": "f2e098008a82e7df38dc1f69dbf4ceb2568fcb96",
+    "execution_diagnostics": "chrono-log-stderr/v1",
+    "filemap": ".chrono-harness/FILEMAP.json",
+    "projects": ".chrono-harness/projects.json",
+    "artifacts": [
+      ".chrono-harness/bin/",
+      ".chrono-harness/state/",
+      ".chrono-harness/pr.json",
+      ".chrono-harness/pr-reminders.sqlite3",
+      ".chrono-harness/pr-reminders.sqlite3-journal",
+      ".chrono-harness/pr-reminders.sqlite3-wal",
+      ".chrono-harness/pr-reminders.sqlite3-shm",
+      "api/target/",
+      "web/node_modules/",
+      "infra/target/",
+      "web/dist/"
+    ],
+    "required_inputs": [
+      ".chrono-harness/ci/check.json",
+      ".chrono-harness/config.json"
+    ],
+    "operation_timeout_seconds": 600,
+    "operation_output_limit_bytes": 2097152,
+    "environment": {},
+    "registration_config": ".chrono-harness/config.json",
+    "facts_config": ".chrono-harness/config.json",
+    "units": {
+      "api": {
+        "tests": [
+          "test:api-tests"
+        ],
+        "report_path": ".chrono-harness/state/api/check.json"
+      },
+      "web": {
+        "tests": [
+          "test:web-tests"
+        ],
+        "report_path": ".chrono-harness/state/web/check.json"
+      },
+      "infra": {
+        "tests": [
+          "test:infra-tests"
+        ],
+        "report_path": ".chrono-harness/state/infra/check.json"
+      },
+      "rust-contract-inventory": {
+        "tests": [
+          "test:rust-contract-inventory"
+        ],
+        "report_path": ".chrono-harness/state/rust-contract-inventory/check.json"
+      }
+    },
+    "shared_operations": {}
+  }
+}

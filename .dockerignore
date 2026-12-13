@@ -1,0 +1,13 @@
+**
+!api/
+!api/Cargo.*
+!api/src/
+!api/src/**
+!plugins/
+!plugins/*.rs
+!web/
+!web/package*.json
+!web/tsconfig.json
+!web/index.html
+!web/src/
+!web/src/**

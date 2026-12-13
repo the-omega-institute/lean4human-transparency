@@ -1,0 +1,42 @@
+_commit: 8877cd0abd3eb5ce58bf7ab7382f26f8e68cb176
+_src_path: gh:chrono-harness/chrono-harness-copier
+check_landed_dependencies: false
+dependabot_auto_merge: false
+dependabot_updates: []
+dev_branch: "dev"
+features:
+- ci
+- diagnostics
+- harness
+- host-bootstrap
+- instructions
+- judge-ci
+- judge-filemap
+- judge-mixed
+- judge-projects
+- registration
+- judge-routes
+- pr
+- worktree
+generate_check: false
+github_templates: false
+language: zh-CN
+local_check_retention: false
+manage_roadmap: true
+native_check_keep_seconds: 0
+portable_guides: false
+project_guide: |-
+    本仓默认使用简体中文沟通和记录工程决策。Agent 在参与前须逐人核实运行时模型，无法确认时停止参与和提交。GitHub Issue、PR、评审和评论附带上述工作事件，正文写明各自分工。
+
+    源码、测试与部署均归 the-omega-institute/lean4human-transparency 管理。按需求建立路线图和原生子 Issue。开发分支从最新 dev 创建，PR 通过必需检查后合入 dev。dev 对应 staging，main 只用于生产发布。完成对应验收后逐项勾选并附证，以 completed 关闭 Issue，回读状态。
+
+    透明日志只追加已公开记录，不裁定权利。来源相关代码集中在 plugins/，日志核心保持业务无关。ChronoAIProject/NyxID 只读。详见[架构和运行边界](docs/architecture.zh.md)。
+publisher_workflow: Release
+release_plan: {}
+repository: "the-omega-institute/lean4human-transparency"
+required_check: check
+roadmap_actions_lock: false
+strict_host_adapters: {}
+tool_install_channels: pinned
+tool_versions:
+    chrono-judge-registration: v0.1.43

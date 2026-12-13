@@ -1,0 +1,12 @@
+/web/node_modules/
+/web/dist/
+/api/target/
+/infra/target/
+.DS_Store
+/.local/
+/data/
+*.sqlite
+*.sqlite-*
+*.pem
+.env
+.env.*

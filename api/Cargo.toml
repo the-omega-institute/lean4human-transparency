@@ -1,0 +1,25 @@
+[package]
+name = "transparency"
+edition = "2024"
+rust-version = "1.97"
+version = "0.1.0"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+chrono = {version = "0.4", default-features = false, features = ["clock"]}
+hex = "0.4"
+opentimestamps-client = "0.1"
+reqwest = {version="0.13", default-features=false, features=["json","rustls"]}
+rusqlite = {version = "0.38", features = ["bundled"]}
+serde = {version="1",features=["derive"]}
+serde_json = {version="1", features=["preserve_order"]}
+sha2 = "0.10"
+tokio = {version = "1", features = ["macros","rt-multi-thread","time","net","signal","fs"]}
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version="0.5", features=["util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
