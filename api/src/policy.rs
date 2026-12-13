@@ -128,3 +128,15 @@ pub fn changed(equal: bool) -> bool {
 pub fn anchor_due(size: u64, attempted: u64, due: bool) -> bool {
     size > 0 && (size > attempted || due)
 }
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (
+    (48 <= b && b <= 57) || (65 <= b && b <= 90) || (97 <= b && b <= 122) || b == 45 || b == 95
+)))]
+pub fn asset_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (length>9 && separator && allowed && (js || css))))]
+pub fn asset(length: usize, separator: bool, allowed: bool, js: bool, css: bool) -> bool {
+    length > 9 && separator && allowed && (js || css)
+}

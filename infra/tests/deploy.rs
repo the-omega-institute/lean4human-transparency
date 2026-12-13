@@ -6,6 +6,14 @@ use policy::*;
 use serde_json::json;
 
 #[test]
+fn deployment_requires_a_full_asset_fingerprint() {
+    assert!(fingerprint(8, true));
+    assert!(!fingerprint(8, false));
+    assert!(!fingerprint(7, true));
+    assert!(!fingerprint(9, true));
+}
+
+#[test]
 fn source_configuration_can_add_or_disable_a_plugin_without_overwriting_other_settings() {
     let existing = json!({"SOURCE_URL":"https://one.example"});
     let extra =

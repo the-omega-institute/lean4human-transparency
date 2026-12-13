@@ -49,8 +49,14 @@ jobs:
           docker run -d --name log -p 127.0.0.1:18123:8080 --tmpfs /data:uid=65532,gid=65532,mode=0700 log:tested
           timeout 30 bash -c 'grep -qm1 "\"checkpoint\"" < <(docker logs -f log)'
           curl -fsS http://127.0.0.1:18123/v1/checkpoint | jq -e '.size==0 and (has("signature")|not)'
-          curl -fsS http://127.0.0.1:18123/explorer/ | grep 'log_web.js'
-          curl -fsS http://127.0.0.1:18123/assets/log_web_bg.wasm -o /dev/null
+          origin=http://127.0.0.1:18123
+          curl -fsS "$origin/explorer/" -o "$RUNNER_TEMP/index.html"
+          for ext in js css; do
+            path=$(grep -Eo "/assets/index-[a-zA-Z0-9_-]{8}\.$ext" "$RUNNER_TEMP/index.html" | sort -u)
+            curl -fsS -D "$RUNNER_TEMP/headers" "$origin$path" -o "$RUNNER_TEMP/index.$ext"
+            test -s "$RUNNER_TEMP/index.$ext"
+            grep -iq '^cache-control: .*immutable' "$RUNNER_TEMP/headers"
+          done
       - if: failure()
         run: docker logs log
       - if: github.event_name == 'push'

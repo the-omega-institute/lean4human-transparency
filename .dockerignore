@@ -6,8 +6,8 @@
 !plugins/
 !plugins/*.rs
 !web/
-!web/Cargo.*
+!web/package*.json
+!web/tsconfig.json
 !web/index.html
-!web/build.sh
 !web/src/
 !web/src/**

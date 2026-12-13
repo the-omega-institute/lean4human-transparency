@@ -268,7 +268,7 @@
       "tracked": false
     },
     {
-      "path": "web/target/",
+      "path": "web/node_modules/",
       "owner": "web",
       "kind": "build-output",
       "tracked": false
