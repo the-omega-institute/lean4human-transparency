@@ -3,6 +3,7 @@ use reqwest::blocking::Client;
 use serde_json::{json, Map, Value};
 use std::{env, fs, io, thread, time::Duration};
 mod policy;
+mod sources;
 
 struct Target {
     prod: bool,
@@ -31,7 +32,7 @@ fn target() -> Result<Target> {
     Ok(t)
 }
 
-// verus-boundary c4c77db34bc156674cdaf9bd2b11db986872987c35367b5b92302aa695a46277 Serialize the pinned digest and deployment settings for chrono-cd.
+// verus-boundary e7b62bce38c4faf61430cab5b27f70c043749f71e471a4c8f3a2304f08cc9be9 Serialize the pinned digest and deployment settings for chrono-cd.
 fn spec(t: &Target, digest: &str) -> Result<Value> {
     let hash = digest.strip_prefix("sha256:").context("digest required")?;
     ensure!(
@@ -41,14 +42,10 @@ fn spec(t: &Target, digest: &str) -> Result<Value> {
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
         "invalid digest"
     );
-    let source = if t.prod {
-        "https://lean4human.org"
-    } else {
-        "https://lean4human-lean4human-staging.apps.nyxid.ai"
-    };
+    let sources = sources::settings(t.prod)?;
     Ok(json!({"target_org_id":t.org,"services":{(t.app.clone()):{
         "image":format!("ghcr.io/the-omega-institute/lean4human-transparency-app@{digest}"),
-        "port":8080,"health_path":"/healthz","replicas":1,"env":{"SOURCE_URL":source},"routes":["/"],"expose":"public",
+        "port":8080,"health_path":"/healthz","replicas":1,"env":sources,"routes":["/"],"expose":"public",
         "volumes":[{"name":"history","mount_path":"/data","type":"pvc","size":"1Gi"}],
         "resources":{"cpu_request":"100m","memory_request":"128Mi","cpu_limit":"500m","memory_limit":"512Mi"}
     }}}))
@@ -105,28 +102,21 @@ fn scope(t: &Target, services: &Value) -> Result<Value> {
     Ok(Value::Object(rules))
 }
 
-// verus-boundary 738bacaa1ba5e12858f396f9a7366b80007119a9244391eb6186823812004990 Read the live service JSON to supply identity, fixed fields and image equality to write.
+// verus-boundary d0ae6e28cdb4ed447ca08991b11913949bad328350cfd250e7ae2f88a9583823 Read live identity, source settings and fixed service fields for write.
 fn plan(t: &Target, expected: &Value, current: &Value) -> Result<bool> {
-    let mut services = current["spec"]["services"].clone();
+    let services = &current["spec"]["services"];
     let present = !current.is_null();
     let identity = current["owner"] == t.org
         && current["project"] == t.project
         && current["name"] == t.app
         && current["generation"].as_u64().is_some_and(|n| n > 0);
-    let same = services[&t.app]["image"] == expected["services"][&t.app]["image"];
-    if let Some(s) = services[&t.app].as_object_mut() {
-        s.remove("image_digest");
-        s.insert(
-            "image".into(),
-            expected["services"][&t.app]["image"].clone(),
-        );
-    }
+    let matched = sources::compare(&services[&t.app], &expected["services"][&t.app]);
     policy::write(
         t.prod,
         present,
         identity,
-        services == expected["services"],
-        same,
+        services.as_object().is_some_and(|m| m.len() == 1) && matched.is_some(),
+        matched == Some(true),
     )
     .context("unexpected app, owner or service configuration")
 }

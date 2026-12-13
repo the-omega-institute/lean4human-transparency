@@ -4,7 +4,6 @@ use std::{
     env, fs,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 use transparency::{
     ledger::Ledger,
@@ -55,7 +54,7 @@ fn offline(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-// verus-boundary d8baf4921dc5fa3ce1f7243487810356860c0fbe44c301676dfc9af1997bc2ba Bind TCP, create the HTTPS client, and drive Axum, plugin collection and OTS synchronization.
+// verus-boundary a5c36b8fb2458e9002cb38e1ea6c014762bd930d3f3f30723e7a517019b2ca74 Bind Axum and drive independent collector jobs and OTS using anchor_due.
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -74,58 +73,53 @@ async fn main() -> Result<()> {
         .merge(transparency::anchor::router(dir.clone()));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let source = match env::var("SOURCE_URL") {
-        Ok(url) => {
-            let base = reqwest::Url::parse(&url)?;
-            ensure!(
-                base.scheme() == "https" && base.username().is_empty() && base.password().is_none(),
-                "public HTTPS origin required"
-            );
-            Some(plugins::PublicSite {
-                base,
-                http: reqwest::Client::builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .timeout(Duration::from_secs(30))
-                    .build()?,
-            })
-        }
-        Err(env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
-    };
-    let collect = async move {
-        if let Some(site) = source {
-            loop {
-                let result = plugins::scan(&site, &log, plugins::PLUGINS).await;
-                if let Err(e) = &result {
-                    eprintln!("collection failed: {e:#}");
-                }
-                let checkpoint = log
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("log lock poisoned"))
-                    .and_then(|db| db.checkpoint(None));
-                match checkpoint {
-                    Ok(c) => {
-                        if result.is_ok() {
-                            println!("{}", json!({"collected":c}));
-                        }
-                        if let Err(e) = transparency::anchor::sync(&dir, c.size, &c.root).await {
-                            eprintln!("anchor failed: {e:#}");
-                        }
-                    }
-                    Err(error) => eprintln!("checkpoint failed: {error}"),
-                }
-                tokio::time::sleep(Duration::from_secs(3600)).await;
+    let completed = Arc::new(tokio::sync::Notify::new());
+    let mut jobs = plugins::start(
+        plugins::PLUGINS,
+        &log,
+        &completed,
+        |key| env::var(key),
+        plugins::PublicSite::new,
+    );
+    let anchors = async {
+        let mut deadline = tokio::time::Instant::now() + plugins::INTERVAL;
+        let mut attempted = 0;
+        loop {
+            tokio::select! {
+                _ = completed.notified()=>(),
+                _ = tokio::time::sleep_until(deadline)=>(),
             }
-        } else {
-            std::future::pending::<()>().await
+            let due = tokio::time::Instant::now() >= deadline;
+            let checkpoint = log
+                .lock()
+                .map_err(|_| anyhow::anyhow!("log lock poisoned"))
+                .and_then(|db| db.checkpoint(None));
+            match checkpoint {
+                Ok(c) if transparency::policy::anchor_due(c.size, attempted, due) => {
+                    attempted = c.size;
+                    deadline = tokio::time::Instant::now() + plugins::INTERVAL;
+                    if let Err(error) = transparency::anchor::sync(&dir, c.size, &c.root).await {
+                        eprintln!("anchor failed: {error:#}");
+                    }
+                }
+                other => {
+                    if let Err(error) = other {
+                        eprintln!("checkpoint failed: {error}");
+                    }
+                    if due {
+                        deadline = tokio::time::Instant::now() + plugins::INTERVAL;
+                    }
+                }
+            }
         }
     };
     let service = axum::serve(listener, app).with_graceful_shutdown(async move {
         tokio::select! {_=term.recv()=>(),_=stop.recv()=>()}
     });
-    tokio::select! {
-        result = service => result?,
-        _ = collect => anyhow::bail!("collector exited unexpectedly"),
-    }
-    Ok(())
+    let result = tokio::select! {
+        result = service => result,
+        _ = anchors => unreachable!(),
+    };
+    jobs.shutdown().await;
+    Ok(result?)
 }

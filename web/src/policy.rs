@@ -40,3 +40,17 @@ pub fn accept_page(start: u64, size: u64, count: u64, next: u64, same_root: bool
         && next == start + count
         && (next == size || start < next)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures ok == (version == 1 && has_type && has_title)
+))]
+pub fn supported(version: u64, has_type: bool, has_title: bool) -> bool {
+    version == 1 && has_type && has_title
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ok =>
+    ensures ok == (https && has_host && anonymous)
+))]
+pub fn allow_link(https: bool, has_host: bool, anonymous: bool) -> bool {
+    https && has_host && anonymous
+}

@@ -14,9 +14,9 @@
 
 ## Rust 生产判断与 Verus
 
-在各项目的 `src/policy.rs` 和 API 的 `src/anchor_policy.rs` 写明业务返回值、拒绝和边界前提，用 `ensures` 直接约束生产实现。变更其他生产文件时，业务判断应提取并接入证明根。调用操作系统、数据库、加密库或传输协议的边界，逐函数说明外部事实与调用的已证明规则。用 `mise exec -- chrono-judge-registration rust-contracts .chrono-harness/config.json api` 读取 API 的契约遗漏或边界指纹诊断；网页与部署分别使用项目 ID `web`、`infra`。
+在各项目的 `src/policy.rs` 或插件的 `plugins/lean4human_policy.rs` 和 API 的 `src/anchor_policy.rs` 写明业务返回值、拒绝和边界前提，用 `ensures` 直接约束生产实现。变更其他生产文件时，业务判断应提取并接入证明根。调用操作系统、数据库、加密库或传输协议的边界，逐函数说明外部事实与调用的已证明规则。用 `mise exec -- chrono-judge-registration rust-contracts .chrono-harness/config.json api` 读取 API 的契约遗漏或边界指纹诊断；网页与部署分别使用项目 ID `web`、`infra`。
 
-[项目登记](projects.json) 中的 `verify.api`、`verify.anchor`、`verify.web`、`verify.infra` 均启用 `--no-cheating` 和 `--no-external-by-default`。固定候选检查同时验证契约和测试。单跑边界诊断不能证明 Verus 通过。
+[项目登记](projects.json) 中的 `verify.api`、`verify.anchor`、`verify.lean4human`、`verify.web`、`verify.infra` 均启用 `--no-cheating` 和 `--no-external-by-default`。固定候选检查同时验证契约和测试。单跑边界诊断不能证明 Verus 通过。
 
 ## 分开更新应用和工具
 

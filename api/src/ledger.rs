@@ -101,6 +101,18 @@ fn seal(db: &Connection, size: u64) -> Result<()> {
 }
 
 impl Ledger {
+    // verus-boundary 25be3f1dc7c32dbeb04d750e222248e46c6b69d103fbe017c1910c5ae60a75e3 Return the latest immutable SQLite entry within a binary ID interval for the scoped sink.
+    pub(crate) fn latest_in(&self, lower: &str, upper: &str) -> Result<Option<(String, String)>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT id,entry FROM entries WHERE id >= ?1 AND id < ?2 ORDER BY idx DESC LIMIT 1",
+                [lower, upper],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
     // verus-boundary 57a551fde9f5f4f6f41e5d57123c79840df4277caa857afb3c0e4c72dd6a0aa6 Open the SQLite file and initialize tables and triggers inside the audit transaction.
     pub fn open(dir: &Path) -> Result<Self> {
         fs::create_dir_all(dir)?;

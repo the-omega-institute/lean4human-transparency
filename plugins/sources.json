@@ -1,0 +1,8 @@
+{
+  "staging": {
+    "SOURCE_URL": "https://lean4human-lean4human-staging.apps.nyxid.ai"
+  },
+  "production": {
+    "SOURCE_URL": "https://lean4human.org"
+  }
+}

@@ -53,3 +53,19 @@ pub fn ready(phase: bool, serving: bool, one: bool, image: bool) -> bool {
 pub fn endpoint(count: usize, valid: bool, duplicate: bool) -> bool {
     count == 1 && valid && !duplicate
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (named && https && origin)))]
+pub fn source_setting(named: bool, https: bool, origin: bool) -> bool {
+    named && https && origin
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures
+    r == (if allowed && fixed { Some(same) } else { None }),
+))]
+pub fn settings_match(allowed: bool, fixed: bool, same: bool) -> Option<bool> {
+    if allowed && fixed {
+        Some(same)
+    } else {
+        None
+    }
+}
