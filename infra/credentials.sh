@@ -17,7 +17,7 @@ created=$(nyxid api-key create --terminal --name "$CD_APP-$environment-actions" 
 id=$(jq -er .id <<< "$created")
 printf 'Key ID %s\n' "$id"
 nyxid api-key operations "$id" --output json > "$temp/operations"
-mise exec node@24 -- node infra/deploy.ts scope < "$temp/operations" > "$temp/inputs"
+cargo +1.97.0 run --quiet --locked --manifest-path infra/Cargo.toml -- scope < "$temp/operations" > "$temp/inputs"
 args=()
 while IFS= read -r endpoint; do args+=(--allow-endpoint "$endpoint"); done < <(jq -r 'keys[]' "$temp/inputs")
 nyxid api-key operations "$id" --service chrono-cd "${args[@]}" --inputs "$temp/inputs" --output json >/dev/null

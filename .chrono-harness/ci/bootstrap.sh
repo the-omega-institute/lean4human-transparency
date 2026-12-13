@@ -36,14 +36,15 @@ if [ "$#" -eq 0 ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
             set -- http:chrono-judge-filemap http:chrono-harness http:chrono-judge-registration http:chrono-judge-mixed
             ;;
         check)
-            # The file judge consumes the CI tools, diagnostic publisher and registered project commands.
+            # The file judge consumes the CI tools, diagnostic publisher and project proof toolchain.
             set -- http:chrono-harness http:chrono-ci http:chrono-judge-ci http:chrono-judge-filemap \
                 http:chrono-judge-registration http:chrono-judge-mixed http:chrono-judge-projects \
-                http:chrono-judge-routes http:chrono-diagnostics
+                http:chrono-judge-routes http:chrono-diagnostics http:verus
             ;;
         *) echo "Unregistered check job: $GITHUB_JOB" >&2; exit 2 ;;
     esac
     programs=$(printf '%s\n' "$@" | sed "s|^http:|$bin/|")
+    if [ "$GITHUB_JOB" = check ]; then set -- "$@" rust; fi
     mise trust
     mise install "$@"
 fi

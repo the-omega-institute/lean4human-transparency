@@ -4,10 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#ffffff" />
-    <title>Lean4Human · Transparency Log</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <title>Lean4Human Transparency Log</title>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <noscript>请启用 WebAssembly 与脚本。Enable WebAssembly and scripts.</noscript>
+    <script type="module">
+      import init from '/assets/log_web.js'
+      await init()
+    </script>
   </body>
 </html>

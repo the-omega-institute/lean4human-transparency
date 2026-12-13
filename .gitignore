@@ -1,6 +1,8 @@
-node_modules/
-web/dist/
-*.tsbuildinfo
+/web/node_modules/
+/web/dist/
+/api/target/
+/web/target/
+/infra/target/
 .DS_Store
 /.local/
 /data/

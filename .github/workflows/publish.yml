@@ -46,11 +46,12 @@ jobs:
       - name: Build and start isolated service
         run: |
           docker build -t log:tested .
-          docker run -d --name log --network none --tmpfs /data:uid=65532,gid=65532,mode=0700 \
+          docker run -d --name log -p 127.0.0.1:18123:8080 --tmpfs /data:uid=65532,gid=65532,mode=0700 \
             -e SOURCE_URL=https://localhost:1 log:tested
-          timeout 30 bash -c 'grep -qm1 "\"publicKey\"" < <(docker logs -f log)'
-          docker exec log wget -qO- http://127.0.0.1:8080/v1/checkpoint | jq -e '.size==0'
-          docker exec log wget -qO- http://127.0.0.1:8080/explorer/ | grep 'id="root"'
+          timeout 30 bash -c 'grep -qm1 "\"checkpoint\"" < <(docker logs -f log)'
+          curl -fsS http://127.0.0.1:18123/v1/checkpoint | jq -e '.size==0 and (has("signature")|not)'
+          curl -fsS http://127.0.0.1:18123/explorer/ | grep 'log_web.js'
+          curl -fsS http://127.0.0.1:18123/assets/log_web_bg.wasm -o /dev/null
       - if: failure()
         run: docker logs log
       - if: github.event_name == 'push'
@@ -110,7 +111,7 @@ jobs:
       needs.select.outputs.image == 'true' && (github.ref_name == 'main' || needs.publish.result == 'success')
     runs-on: ubuntu-24.04
     environment: ${{ github.ref_name == 'dev' && 'staging' || 'production' }}
-    timeout-minutes: 18
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
@@ -122,10 +123,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          node-version: 24
-          package-manager-cache: false
+          toolchain: 1.97.0
       - if: github.ref_name == 'main'
         name: Promote the exact staging receipt for the merged dev commit
         env:
@@ -148,7 +148,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$GITHUB_REF_NAME" --jq .commit.sha)" = "$GITHUB_SHA"
-          node infra/deploy.ts
+          cargo +1.97.0 run --locked --manifest-path infra/Cargo.toml -- deploy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           path: verified.json

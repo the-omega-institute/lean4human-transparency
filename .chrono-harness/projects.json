@@ -15,101 +15,177 @@
       "id": "api",
       "kind": "production",
       "root": "api",
-      "language": "typescript",
+      "language": "rust",
       "test_project": "api-tests",
       "actions": {
-        "start": {
-          "operation": "start.api",
-          "tool": "mise",
+        "build": {
+          "operation": "build.api",
+          "tool": "rustup",
           "argv": [
-            "exec",
-            "node@24",
-            "--",
-            "node",
-            "api/main.ts"
+            "run",
+            "--install",
+            "1.97.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "api/Cargo.toml"
           ]
+        },
+        "rust_contracts": {
+          "operation": "validate.api-rust-contracts",
+          "tool": "chrono-judge-registration",
+          "argv": [
+            "rust-contracts",
+            ".chrono-harness/config.json",
+            "api"
+          ]
+        },
+        "verify_policy": {
+          "operation": "verify.api",
+          "tool": "verus",
+          "argv": [
+            "--crate-type=lib",
+            "--no-cheating",
+            "--no-external-by-default",
+            "--num-threads",
+            "2",
+            "--output-json",
+            "--compile",
+            "--emit=link=.chrono-harness/state/verify.api.rlib,dep-info=.chrono-harness/state/verify.api.rlib.d",
+            "api/src/policy.rs",
+            "-o",
+            ".chrono-harness/state/verify.api.rlib",
+            "-Zchecksum-hash-algorithm=sha256"
+          ],
+          "output_contract": {
+            "version": "0.2026.04.24.f8e1704",
+            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+          }
+        },
+        "verify_anchor": {
+          "operation": "verify.anchor",
+          "tool": "verus",
+          "argv": [
+            "--crate-type=lib",
+            "--no-cheating",
+            "--no-external-by-default",
+            "--num-threads",
+            "2",
+            "--output-json",
+            "--compile",
+            "--emit=link=.chrono-harness/state/verify.anchor.rlib,dep-info=.chrono-harness/state/verify.anchor.rlib.d",
+            "api/src/anchor_policy.rs",
+            "-o",
+            ".chrono-harness/state/verify.anchor.rlib",
+            "-Zchecksum-hash-algorithm=sha256"
+          ],
+          "output_contract": {
+            "version": "0.2026.04.24.f8e1704",
+            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+          }
         }
       }
     },
     {
       "id": "api-tests",
       "kind": "test",
-      "language": "typescript",
+      "language": "rust",
       "tests_for": "api",
       "actions": {
         "execute": {
           "operation": "test.api",
-          "tool": "mise",
+          "tool": "rustup",
           "argv": [
-            "exec",
-            "node@24",
-            "--",
-            "node",
-            "--test",
-            "api/ledger.test.ts",
-            "api/merkle.test.ts",
-            "api/server.test.ts",
-            "api/main.test.ts",
-            "plugins/source.test.ts"
+            "run",
+            "--install",
+            "1.97.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "api/Cargo.toml"
+          ]
+        },
+        "rust_contract_inventory": {
+          "operation": "validate.rust-contract-inventory",
+          "tool": "chrono-judge-registration",
+          "argv": [
+            "rust-contracts",
+            ".chrono-harness/config.json"
           ]
         }
+      },
+      "test_groups": {
+        "api-tests": "execute",
+        "rust-contract-inventory": "rust_contract_inventory"
       }
     },
     {
       "id": "web",
       "kind": "production",
       "root": "web",
-      "language": "typescript",
+      "language": "rust",
       "test_project": "web-tests",
       "actions": {
-        "install": {
-          "operation": "prepare.web",
-          "tool": "mise",
+        "build": {
+          "operation": "build.web",
+          "tool": "sh",
           "argv": [
-            "exec",
-            "node@24",
-            "--",
-            "npm",
-            "ci",
-            "--prefix",
+            "web/build.sh"
+          ]
+        },
+        "rust_contracts": {
+          "operation": "validate.web-rust-contracts",
+          "tool": "chrono-judge-registration",
+          "argv": [
+            "rust-contracts",
+            ".chrono-harness/config.json",
             "web"
           ]
         },
-        "build": {
-          "operation": "build.web",
-          "tool": "mise",
+        "verify_policy": {
+          "operation": "verify.web",
+          "tool": "verus",
           "argv": [
-            "exec",
-            "node@24",
-            "--",
-            "npm",
-            "run",
-            "build",
-            "--prefix",
-            "web"
-          ]
+            "--crate-type=lib",
+            "--no-cheating",
+            "--no-external-by-default",
+            "--num-threads",
+            "2",
+            "--output-json",
+            "--compile",
+            "--emit=link=.chrono-harness/state/verify.web.rlib,dep-info=.chrono-harness/state/verify.web.rlib.d",
+            "web/src/policy.rs",
+            "-o",
+            ".chrono-harness/state/verify.web.rlib",
+            "-Zchecksum-hash-algorithm=sha256"
+          ],
+          "output_contract": {
+            "version": "0.2026.04.24.f8e1704",
+            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+          }
         }
-      },
-      "manifest": "web/package.json",
-      "lockfile": "web/package-lock.json"
+      }
     },
     {
       "id": "web-tests",
       "kind": "test",
-      "language": "typescript",
+      "language": "rust",
       "tests_for": "web",
       "actions": {
         "execute": {
           "operation": "test.web",
-          "tool": "mise",
+          "tool": "rustup",
           "argv": [
-            "exec",
-            "node@24",
-            "--",
-            "npm",
+            "run",
+            "--install",
+            "1.97.0",
+            "cargo",
             "test",
-            "--prefix",
-            "web"
+            "--locked",
+            "--manifest-path",
+            "web/Cargo.toml"
           ]
         }
       }
@@ -118,18 +194,68 @@
       "id": "infra",
       "kind": "production",
       "root": "infra",
-      "language": "typescript",
+      "language": "rust",
       "test_project": "infra-tests",
       "actions": {
+        "build": {
+          "operation": "build.infra",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "--install",
+            "1.97.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "infra/Cargo.toml"
+          ]
+        },
+        "rust_contracts": {
+          "operation": "validate.infra-rust-contracts",
+          "tool": "chrono-judge-registration",
+          "argv": [
+            "rust-contracts",
+            ".chrono-harness/config.json",
+            "infra"
+          ]
+        },
+        "verify_policy": {
+          "operation": "verify.infra",
+          "tool": "verus",
+          "argv": [
+            "--crate-type=lib",
+            "--no-cheating",
+            "--no-external-by-default",
+            "--num-threads",
+            "2",
+            "--output-json",
+            "--compile",
+            "--emit=link=.chrono-harness/state/verify.infra.rlib,dep-info=.chrono-harness/state/verify.infra.rlib.d",
+            "infra/src/policy.rs",
+            "-o",
+            ".chrono-harness/state/verify.infra.rlib",
+            "-Zchecksum-hash-algorithm=sha256"
+          ],
+          "output_contract": {
+            "version": "0.2026.04.24.f8e1704",
+            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+          }
+        },
         "deploy": {
           "operation": "deploy.infra",
-          "tool": "mise",
+          "tool": "rustup",
           "argv": [
-            "exec",
-            "node@24",
+            "run",
+            "--install",
+            "1.97.0",
+            "cargo",
+            "run",
+            "--locked",
+            "--manifest-path",
+            "infra/Cargo.toml",
             "--",
-            "node",
-            "infra/deploy.ts"
+            "deploy"
           ]
         }
       }
@@ -137,19 +263,21 @@
     {
       "id": "infra-tests",
       "kind": "test",
-      "language": "typescript",
+      "language": "rust",
       "tests_for": "infra",
       "actions": {
         "execute": {
           "operation": "test.infra",
-          "tool": "mise",
+          "tool": "rustup",
           "argv": [
-            "exec",
-            "node@24",
-            "--",
-            "node",
-            "--test",
-            "infra/deploy.test.ts"
+            "run",
+            "--install",
+            "1.97.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "infra/Cargo.toml"
           ]
         }
       }
