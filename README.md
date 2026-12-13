@@ -1,20 +1,35 @@
 # Lean4Human Transparency
 
-[浏览公开事件](https://lean4human-log-lean4human.apps.nyxid.ai/explorer/) · [预发布](https://lean4human-log-lean4human-staging.apps.nyxid.ai/explorer/) · [架构与接入](docs/architecture.zh.md) · [开发入口](.chrono-harness/USAGE.zh.md)
+[预发布浏览器](https://lean4human-log-lean4human-staging.apps.nyxid.ai/explorer/) · [架构与插件](docs/architecture.zh.md) · [开发入口](.chrono-harness/USAGE.zh.md)
 
-透明日志独立收录公开事件。可以搜索提交、查看原始数据、下载证明，在浏览器中核验历史。收录次序不裁定权利归属。请从可信渠道固定公钥并保存历史检查点。
+独立采集公开事件，按观察顺序追加原文。任何人都可以下载全量历史、重算 Merkle 根、检查追加关系。收录不代表内容真实、首创或权利归属。服务不使用日志签名密钥，不持有钱包。
 
-先使用开发入口安装工具。运行时需要 Node 24、独立的可写持久目录和一个公开 HTTPS 来源。网页构建后由同一个服务提供。
+## 保存和核对
+
+在浏览器下载同一规模的检查点和完整历史。将它们保存在自己的设备或独立镜像。打开本地核验页，选择待核对的历史或证明和先前保存的检查点。包含证明与完整历史使用同规模检查点，一致性证明使用起始检查点。文件在本机读取。也可用独立构建的 Rust 程序重算，成功输出终点检查点并退出 0。
 
 ```sh
-mise exec node@24 -- npm ci --prefix web
-mise exec node@24 -- npm run build --prefix web
-LOG_DIR="$VOLUME" SOURCE_URL=https://lean4human.org PORT=8080 mise exec node@24 -- node api/main.ts
+cargo +1.97.0 run --locked --manifest-path api/Cargo.toml -- replay checkpoint-7.json history-7.json
+cargo +1.97.0 run --locked --manifest-path api/Cargo.toml -- verify inclusion-0-7.json checkpoint-7.json
+cargo +1.97.0 run --locked --manifest-path api/Cargo.toml -- verify consistency-7-12.json checkpoint-7.json
 ```
 
-首次用空目录启动会创建日志及密钥。浏览器打开 `/explorer/`。普通 HTTP 客户端可通过 `/v1/key` 和 `/v1/checkpoint` 获取公钥与检查点，`/v1/inclusion/0/7` 查询规模 7 的第一项及路径，`/v1/consistency/7/12` 查询两个规模间的一致性证明。使用已固定的公钥和下载的 JSON 离线验证，成功时输出终点检查点并退出 0。
+在 OpenTimestamps 区域下载一对文件。以规模 7 为例，`root-7.txt` 必须与重算得到的根完全相符，文件为 64 个小写十六进制字符加一个 LF。保留文件名和原始字节。用 [OpenTimestamps 客户端](https://github.com/opentimestamps/opentimestamps-client) 查看回执。日历补齐后可以重新下载证明，或升级本地副本。独立核验 Bitcoin 区块需访问已同步的 Bitcoin Core 节点，无需钱包。
 
 ```sh
-mise exec node@24 -- node api/verify.ts "$PINNED_KEY" inclusion.json
-mise exec node@24 -- node api/verify.ts "$PINNED_KEY" consistency.json saved-checkpoint.json
+ots info root-7.txt.ots
+ots upgrade root-7.txt.ots
+ots verify root-7.txt.ots
+```
+
+收到日历回执时仍在等待。取得 Bitcoin 路径后也要检查客户端是否报告验证成功。缺少区块数据、文件不匹配或仅有待确认回执时，不能据此认定时间戳有效。
+
+## 本地启动
+
+在仓库根按开发入口安装工具，准备 Rust 1.97.0、wasm32-unknown-unknown 目标和 wasm-bindgen CLI 0.2.130。使用一个独立的可写数据目录。服务在端口 8080 提供 `/explorer/` 和只读 API。省略 `SOURCE_URL` 可只读已有数据库。省略 `OTS_CALENDAR` 可在本地关闭提交。
+
+```sh
+mise exec -- sh web/build.sh
+LOG_DIR=./data SOURCE_URL=https://lean4human.org OTS_CALENDAR=https://a.pool.opentimestamps.org \
+  cargo +1.97.0 run --locked --manifest-path api/Cargo.toml
 ```

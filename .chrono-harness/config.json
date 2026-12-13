@@ -193,8 +193,17 @@
       "expected_version": null
     },
     {
-      "id": "node",
-      "program": "node",
+      "id": "verus",
+      "program": "verus",
+      "resolution": "PATH-once",
+      "version_argv": [
+        "--version"
+      ],
+      "expected_version": null
+    },
+    {
+      "id": "rustup",
+      "program": "rustup",
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
@@ -220,12 +229,6 @@
       "path": ".chrono-harness/bin/",
       "owner": "host",
       "kind": "installed-tools",
-      "tracked": false
-    },
-    {
-      "path": "web/node_modules/",
-      "owner": "host",
-      "kind": "installed-dependencies",
       "tracked": false
     },
     {
@@ -256,6 +259,24 @@
       "path": ".chrono-harness/pr-reminders.sqlite3-shm",
       "owner": "host",
       "kind": "pr-reminder-state",
+      "tracked": false
+    },
+    {
+      "path": "api/target/",
+      "owner": "api",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
+      "path": "web/target/",
+      "owner": "web",
+      "kind": "build-output",
+      "tracked": false
+    },
+    {
+      "path": "infra/target/",
+      "owner": "infra",
+      "kind": "build-output",
       "tracked": false
     },
     {

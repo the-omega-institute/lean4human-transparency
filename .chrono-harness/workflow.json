@@ -20,7 +20,8 @@
     "tests": [
       "api-tests",
       "web-tests",
-      "infra-tests"
+      "infra-tests",
+      "rust-contract-inventory"
     ],
     "bind": [
       "base",
