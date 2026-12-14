@@ -6,6 +6,8 @@
 
 ## 查阅来源
 
+打开[公开日志](https://transparency.lean4human.org/explorer/)后，新记录提交即更新首页，无需等待 Bitcoin 确认。外部来源仍按原周期采集。程序可通过 [WebSocket 接口](docs/architecture.zh.md#实时更新) `wss://transparency.lean4human.org/v1/ws` 订阅最新检查点和日历回执。
+
 点开记录查看来源快照、原始数据和验证路径。公开的账号、PR 创建时间、CI 回执及主站采纳情况分别展示。收录时间只表示本次观察。用原事件 ID 检索关联记录。原文和证明在插件停用后仍可下载。
 
 [插件接入与部署约定](docs/architecture.zh.md#采集边界) · [本轮路线图](https://github.com/the-omega-institute/lean4human-transparency/issues/10)

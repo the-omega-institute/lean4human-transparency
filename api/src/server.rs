@@ -1,19 +1,101 @@
-use crate::{ledger::Ledger, policy};
+use crate::{ledger::Ledger, merkle::Checkpoint, policy};
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{
+        Query, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+use tokio::{
+    sync::watch,
+    time::{Duration, interval, timeout},
+};
 
 pub type Shared = Arc<Mutex<Ledger>>;
+
+#[derive(Clone)]
+struct Updates {
+    checkpoints: watch::Receiver<Checkpoint>,
+    anchors: watch::Receiver<Option<Value>>,
+}
+
+impl Updates {
+    // verus-boundary 01432fa3a57fea4fda3431d0cc2e23364b5b8f16b9d21ba0edac5937cdafacf8 Clone the two watch values before encoding a public JSON text frame.
+    fn snapshot(&mut self) -> Message {
+        // Read the receipt first so a concurrent append cannot put it ahead of the checkpoint.
+        let anchor = self.anchors.borrow_and_update().clone();
+        let checkpoint = self.checkpoints.borrow_and_update().clone();
+        Message::text(json!({"checkpoint":checkpoint,"anchor":anchor}).to_string())
+    }
+
+    // verus-boundary af0bdc880da15e527ca00d1992c5dc531cbd64ca66df7babff66bef7846a81ae Handle Axum control frames, timer deadlines and watch changes without holding a database guard across a write.
+    async fn stream(mut self, mut socket: WebSocket) {
+        let mut heartbeat = interval(Duration::from_secs(25));
+        heartbeat.tick().await;
+        let mut awaiting_pong = false;
+        let mut outgoing = self.snapshot();
+        loop {
+            if !matches!(
+                timeout(Duration::from_secs(10), socket.send(outgoing)).await,
+                Ok(Ok(()))
+            ) {
+                return;
+            }
+            outgoing = loop {
+                tokio::select! {
+                    changed = self.checkpoints.changed() => {
+                        if changed.is_err() { return; }
+                        break self.snapshot();
+                    }
+                    changed = self.anchors.changed() => {
+                        if changed.is_err() { return; }
+                        break self.snapshot();
+                    }
+                    _ = heartbeat.tick() => {
+                        if awaiting_pong { return; }
+                        awaiting_pong = true;
+                        break Message::Ping(Default::default());
+                    }
+                    incoming = socket.recv() => match incoming {
+                        Some(Ok(Message::Pong(_))) => awaiting_pong = false,
+                        Some(Ok(Message::Ping(_))) => (),
+                        _ => return,
+                    }
+                }
+            };
+        }
+    }
+}
+
+// verus-boundary 36acdc891d26f4ee62be66efa895314f09864379c22c5bfe753b1cb5d92bcafc Register a read-only Axum upgrade with bounded input frames.
+pub fn live(
+    checkpoints: watch::Receiver<Checkpoint>,
+    anchors: watch::Receiver<Option<Value>>,
+) -> Router {
+    let updates = Updates {
+        checkpoints,
+        anchors,
+    };
+    Router::new().route(
+        "/v1/ws",
+        get(move |ws: WebSocketUpgrade| async move {
+            ws.read_buffer_size(4096)
+                .write_buffer_size(1024)
+                .max_message_size(1024)
+                .max_frame_size(1024)
+                .on_upgrade(move |socket| updates.stream(socket))
+        }),
+    )
+}
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]

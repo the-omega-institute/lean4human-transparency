@@ -19,15 +19,53 @@ use ots_client::{
 };
 use reqwest::{Client, Method, Request};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env,
     path::{Path, PathBuf},
     time::Duration,
 };
+use tokio::sync::watch;
 
 const DB: &str = "anchors.sqlite";
+
+pub struct Feed {
+    dir: PathBuf,
+    latest: watch::Sender<Option<Value>>,
+}
+
+impl Feed {
+    // verus-boundary 9f94c8ff091be25eb43c4629a06f18cbc77624e8c4ed19e0d0858a14f362ec7c Restore the watch value from the optional SQLite receipt store without blocking ledger startup on calendar errors.
+    pub fn open(dir: &Path) -> Self {
+        let feed = Self {
+            dir: dir.into(),
+            latest: watch::Sender::new(None),
+        };
+        if let Err(error) = feed.refresh() {
+            eprintln!("cannot load latest receipt: {error:#}");
+        }
+        feed
+    }
+
+    // verus-boundary 720f997123be9de2743d7545d7683522e6e0b17f3855d4fcaeb15d2274d8bcbb Subscribe to the last persisted receipt through Tokio watch.
+    pub fn subscribe(&self) -> watch::Receiver<Option<Value>> {
+        self.latest.subscribe()
+    }
+
+    // verus-boundary 052d62cec5b03dfe0283a85775e61ac59dff399b22c2267242840e75d63075dc Read the latest committed receipt from SQLite and notify watchers only on a changed HTTP representation.
+    fn refresh(&self) -> Result<()> {
+        let next = receipt(&self.dir, None)?.map(|r| r.status());
+        self.latest.send_if_modified(|current| {
+            if *current == next {
+                return false;
+            }
+            *current = next;
+            true
+        });
+        Ok(())
+    }
+}
 
 // verus-boundary 5a78f7315b1fb65e0ffdaa19b1dd85e2934b5112e4aacd29650be9c31010cd5f Encode the exact public root-file bytes before hashing.
 fn root_text(root: &str) -> String {
@@ -121,8 +159,9 @@ fn request(method: Method, url: &str) -> Result<Request> {
     Ok(req)
 }
 
-// verus-boundary c2ee97e58a1a096fb897ee23c3f3324d5f2260e93c3a82f60841ce0f9b50bbd3 Use append before sending SHA-256 and receipt before persisting the detached proof.
+// verus-boundary 4ed4b04f50e62acaf56f8faa13c85850012897a6db522ec1ee4f6c37d581772b Use append before sending SHA-256 and receipt before persisting the detached proof.
 async fn submit(
+    feed: &Feed,
     db: &mut Connection,
     size: i64,
     root: &str,
@@ -139,7 +178,7 @@ async fn submit(
     if !crate::policy::append(previous.is_some(), previous.as_deref() == Some(root))
         .context("existing OTS receipt has a different root")?
     {
-        return Ok(());
+        return feed.refresh();
     }
     let digest = Sha256::digest(root_text(root));
     let mut req = request(Method::POST, &format!("{pool}/digest"))?;
@@ -156,11 +195,12 @@ async fn submit(
         "INSERT INTO submissions VALUES(?1,?2,?3,?4,?5)",
         params![size, root, pool, upgraded, encode(tree)?],
     )?;
-    Ok(())
+    feed.refresh()
 }
 
-// verus-boundary e7ab5370f96d3ecc5a30dfcac01412b96fbf00810eeda72d862461602d8caccc Query the pending OTS commitment and append the new Bitcoin path in SQLite.
+// verus-boundary 731be1390f30e0b2a31794a4a9a43c95463166f6f1f62aa29ba8a990efb8a9e1 Query the pending OTS commitment and append the new Bitcoin path in SQLite.
 async fn upgrade(
+    feed: &Feed,
     db: &mut Connection,
     size: i64,
     proof: &[u8],
@@ -179,13 +219,14 @@ async fn upgrade(
             "INSERT INTO upgrades VALUES(?1,?2)",
             params![size, encode(tree)?],
         )?;
+        feed.refresh()?;
     }
     Ok(())
 }
 
-// verus-boundary 28ce55f846bf21f1a2b28f090ea83779fc9ed46e35fb9c27dd492e90de1ed0b5 Select the OTS library pool and validate the checkpoint with size_ok before SQLite IO.
+// verus-boundary 4dc821cd2f6456efbdbd0e40c6e1f7e2b81dfcaebe8813e0133dd988da1774b9 Select the OTS library pool and validate the checkpoint with size_ok before SQLite IO.
 pub async fn sync_with(
-    dir: &Path,
+    feed: &Feed,
     size: u64,
     root: &str,
     pool: &str,
@@ -196,7 +237,7 @@ pub async fn sync_with(
         policy::size_ok(size, valid_hash(root)),
         "invalid checkpoint"
     );
-    let mut db = Connection::open(dir.join(DB))?;
+    let mut db = Connection::open(feed.dir.join(DB))?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS submissions(
         size INTEGER PRIMARY KEY,root TEXT NOT NULL,calendar TEXT NOT NULL,
@@ -213,16 +254,16 @@ pub async fn sync_with(
             Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut result = submit(&mut db, i64::try_from(size)?, root, pool, &fetch).await;
+    let mut result = submit(feed, &mut db, i64::try_from(size)?, root, pool, &fetch).await;
     // Upgrade earlier checkpoints independently of this hour's submission.
     for (n, proof) in pending {
-        result = result.and(upgrade(&mut db, n, &proof, &fetch).await);
+        result = result.and(upgrade(feed, &mut db, n, &proof, &fetch).await);
     }
     result
 }
 
-// verus-boundary 4eb29f9beb6f6b0faf1dae2ea532364a608a0b7b18dc9fbd222b9a6bb73c5bfe Read optional OTS settings and construct the HTTPS client with redirects disabled.
-pub async fn sync(dir: &Path, size: u64, root: &str) -> Result<()> {
+// verus-boundary 8909e2a7efb88405f3b26f45f6d2e0486d7a12a4c2f0431d61c121a6fdd2b485 Read optional OTS settings and construct the HTTPS client with redirects disabled.
+pub async fn sync(feed: &Feed, size: u64, root: &str) -> Result<()> {
     let pool = match env::var("OTS_CALENDAR") {
         Err(env::VarError::NotPresent) => return Ok(()),
         value => value?,
@@ -235,7 +276,7 @@ pub async fn sync(dir: &Path, size: u64, root: &str) -> Result<()> {
         .timeout(Duration::from_secs(10))
         .user_agent("lean4human-transparency")
         .build()?;
-    sync_with(dir, size, root, &pool, async |request| {
+    sync_with(feed, size, root, &pool, async |request| {
         send(&client, request).await
     })
     .await
@@ -247,6 +288,14 @@ struct Receipt {
     calendar: String,
     upgraded: bool,
     proof: Vec<u8>,
+}
+
+impl Receipt {
+    // verus-boundary 4b5ac8fbeb012306e6fa330a29cc5d195c69d4ef02fbd87b4c16474dbf7be79c Encode the persisted OTS classification from receipt for HTTP and WebSocket clients.
+    fn status(&self) -> Value {
+        let status = if self.upgraded { "upgraded" } else { "pending" };
+        json!({"size":self.size,"root":self.root,"calendar":self.calendar,"status":status})
+    }
 }
 
 // verus-boundary 4a11d585326532dfe28ddc200eea3b90595be234a36f18b92490d7d8721bd96b Load a detached proof and its matching root using a read-only SQLite connection.
@@ -275,7 +324,7 @@ fn receipt(dir: &Path, size: Option<u64>) -> Result<Option<Receipt>> {
         .optional()?)
 }
 
-// verus-boundary d5da0e8efb009406ef092f26b6a79433e6703621c2a67e7772764829ab48f9b1 Use size_ok to parse the route and encode the paired attachment or status JSON.
+// verus-boundary 286556b28f7013f602a4b53bca20e55415c486a252192df4d746e20e0eb85644 Use size_ok to parse the route and encode the paired attachment or status JSON.
 async fn download(
     State(dir): State<PathBuf>,
     Route(file): Route<String>,
@@ -298,14 +347,7 @@ async fn download(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
     if size.is_none() {
-        let status = if r.upgraded { "upgraded" } else { "pending" };
-        return Ok((
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(json!({
-                "size":r.size,"root":r.root,"calendar":r.calendar,"status":status,
-            })),
-        )
-            .into_response());
+        return Ok(([(header::CACHE_CONTROL, "no-store")], Json(r.status())).into_response());
     }
     let (suffix, mime, bytes) = if file.ends_with(".txt") {
         (

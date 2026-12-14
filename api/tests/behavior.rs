@@ -52,13 +52,19 @@ fn checkpoint_failure_rolls_back_and_corruption_never_resets() -> anyhow::Result
     let dir = tempdir()?;
     let mut log = Ledger::open(dir.path())?;
     let db = rusqlite::Connection::open(dir.path().join("log.sqlite"))?;
+    let mut committed = log.subscribe();
     db.execute_batch(
         "CREATE TRIGGER fault BEFORE INSERT ON checkpoints BEGIN SELECT RAISE(ABORT,'fault'); END",
     )?;
     assert!(log.append("a", &json!(1)).is_err());
+    assert!(!committed.has_changed()?);
     assert_eq!(log.checkpoint(None)?.size, 0);
     db.execute_batch("DROP TRIGGER fault")?;
     assert_eq!(log.append("a", &json!(1))?, 0);
+    assert_eq!(*committed.borrow_and_update(), log.checkpoint(None)?);
+    assert_eq!(log.append("a", &json!(1))?, 0);
+    assert!(log.append("a", &json!(2)).is_err());
+    assert!(!committed.has_changed()?);
     for table in ["entries", "nodes", "checkpoints"] {
         for sql in [
             format!("DELETE FROM {table}"),
