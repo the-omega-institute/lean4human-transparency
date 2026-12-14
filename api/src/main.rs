@@ -54,7 +54,7 @@ fn offline(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-// verus-boundary a5c36b8fb2458e9002cb38e1ea6c014762bd930d3f3f30723e7a517019b2ca74 Bind Axum and drive independent collector jobs and OTS using anchor_due.
+// verus-boundary 5c3304c92a6e21a115514335b99b563bb017f03fb90af902058cf1c9a0f79119 Bind Axum and drive independent collector jobs and OTS using anchor_due.
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -68,9 +68,12 @@ async fn main() -> Result<()> {
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     println!("{}", json!({"checkpoint":log.checkpoint(None)?}));
+    let feed = transparency::anchor::Feed::open(&dir);
+    let live = server::live(log.subscribe(), feed.subscribe());
     let log = Arc::new(Mutex::new(log));
     let app = server::router(log.clone(), "web/dist".into())
-        .merge(transparency::anchor::router(dir.clone()));
+        .merge(transparency::anchor::router(dir))
+        .merge(live);
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let completed = Arc::new(tokio::sync::Notify::new());
@@ -98,7 +101,7 @@ async fn main() -> Result<()> {
                 Ok(c) if transparency::policy::anchor_due(c.size, attempted, due) => {
                     attempted = c.size;
                     deadline = tokio::time::Instant::now() + plugins::INTERVAL;
-                    if let Err(error) = transparency::anchor::sync(&dir, c.size, &c.root).await {
+                    if let Err(error) = transparency::anchor::sync(&feed, c.size, &c.root).await {
                         eprintln!("anchor failed: {error:#}");
                     }
                 }

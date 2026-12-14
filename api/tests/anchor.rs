@@ -3,6 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{self, StatusCode},
 };
+use futures_util::StreamExt;
 use ots_client::ots::{
     notary::TimeAttestation,
     op::Op,
@@ -10,10 +11,18 @@ use ots_client::ots::{
     timestamp::{DetachedTimestampFile, Timestamp},
 };
 use reqwest::{Method, Request};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    time::{Duration, timeout},
+};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use tower::ServiceExt;
-use transparency::anchor::{router, sync_with};
+use transparency::anchor::{Feed, router, sync_with};
+use transparency::{ledger::Ledger, server};
 
 const POOL: &str = "https://a.pool.opentimestamps.org";
 const CALENDAR: &str = "https://alice.btc.calendar.opentimestamps.org";
@@ -61,15 +70,131 @@ async fn get(dir: &Path, file: &str) -> (http::response::Parts, Vec<u8>) {
     (headers, to_bytes(body, 65536).await.unwrap().to_vec())
 }
 
+async fn frame(socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Result<Value> {
+    let message = timeout(Duration::from_secs(2), socket.next())
+        .await?
+        .unwrap()?;
+    Ok(serde_json::from_str(message.to_text()?)?)
+}
+
+#[tokio::test]
+async fn live_checkpoint_precedes_receipt_and_reconnect_catches_up() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = Arc::new(Mutex::new(Ledger::open(dir.path())?));
+    let feed = Feed::open(dir.path());
+    let app = server::router(log.clone(), dir.path().into())
+        .merge(router(dir.path().into()))
+        .merge(server::live(
+            log.lock().unwrap().subscribe(),
+            feed.subscribe(),
+        ));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}/v1/ws", listener.local_addr()?);
+    let (stop, done) = tokio::sync::oneshot::channel();
+    let service = axum::serve(listener, app).with_graceful_shutdown(async { done.await.unwrap() });
+    let client = async {
+        let (mut socket, _) = connect_async(&url).await?;
+        let empty = log.lock().unwrap().checkpoint(None)?;
+        assert_eq!(
+            frame(&mut socket).await?,
+            json!({"checkpoint":empty,"anchor":null})
+        );
+        log.lock().unwrap().append("first", &json!(1))?;
+        let first = log.lock().unwrap().checkpoint(None)?;
+        assert_eq!(
+            frame(&mut socket).await?,
+            json!({"checkpoint":first,"anchor":null})
+        );
+        log.lock().unwrap().append("first", &json!(1))?;
+        assert!(log.lock().unwrap().append("first", &json!(2)).is_err());
+        sync_with(&feed, 1, &first.root, POOL, async |_| {
+            Ok(Some(pending(CALENDAR)))
+        })
+        .await?;
+        let receipt: Value = serde_json::from_slice(&get(dir.path(), "latest").await.1)?;
+        assert_eq!(receipt["status"], "pending");
+        assert_eq!(
+            frame(&mut socket).await?,
+            json!({"checkpoint":first,"anchor":receipt})
+        );
+        sync_with(&feed, 1, &first.root, POOL, async |_| Ok(Some(upgrade()))).await?;
+        let proof: Value = serde_json::from_slice(&get(dir.path(), "latest").await.1)?;
+        assert_eq!(proof["status"], "upgraded");
+        assert_eq!(
+            frame(&mut socket).await?,
+            json!({"checkpoint":first,"anchor":proof})
+        );
+        socket.close(None).await?;
+        let mut slow = log.lock().unwrap().subscribe();
+        for i in 2..=20 {
+            log.lock().unwrap().append(&i.to_string(), &json!(i))?;
+        }
+        let latest = log.lock().unwrap().checkpoint(None)?;
+        assert_eq!(*slow.borrow_and_update(), latest);
+        assert!(!slow.has_changed()?);
+        let (mut socket, _) = connect_async(&url).await?;
+        assert_eq!(
+            frame(&mut socket).await?,
+            json!({"checkpoint":latest,"anchor":proof})
+        );
+        socket.close(None).await?;
+        Ok::<(), anyhow::Error>(())
+    };
+    let (result, served) = tokio::join!(
+        async {
+            let result = client.await;
+            stop.send(()).unwrap();
+            result
+        },
+        async { service.await }
+    );
+    served?;
+    result
+}
+
+#[tokio::test]
+async fn publish_pending_before_older_upgrade_and_keep_latest_on_restart() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let dir = folder.path();
+    let feed = Feed::open(dir);
+    sync_with(&feed, 1, &root(), POOL, async |_| {
+        Ok(Some(pending(CALENDAR)))
+    })
+    .await?;
+    let live = std::cell::RefCell::new(feed.subscribe());
+    let original = get(dir, "1.ots").await.1;
+    let second = "bb".repeat(32);
+    sync_with(&feed, 2, &second, POOL, async |req: Request| {
+        if req.method() == Method::POST {
+            return Ok(Some(pending(CALENDAR)));
+        }
+        let mut live = live.borrow_mut();
+        assert!(live.has_changed()?);
+        let current = live.borrow_and_update();
+        let current = current.as_ref().unwrap();
+        assert_eq!(current["size"], 2);
+        assert_eq!(current["status"], "pending");
+        Ok(Some(upgrade()))
+    })
+    .await?;
+    assert_ne!(get(dir, "1.ots").await.1, original);
+    assert!(!live.into_inner().has_changed()?);
+    let latest: Value = serde_json::from_slice(&get(dir, "latest").await.1)?;
+    assert_eq!(latest["root"], second);
+    assert_eq!(Feed::open(dir).subscribe().borrow().as_ref(), Some(&latest));
+    Ok(())
+}
+
 #[tokio::test]
 async fn downloads_are_paired_and_idempotent_and_upgrade_the_nested_commitment() -> Result<()> {
     let folder = tempfile::tempdir()?;
     let dir = folder.path();
+    let feed = Feed::open(dir);
     let text = format!("{}\n", root());
     let digest = Sha256::digest(text.as_bytes());
     assert_eq!(get(dir, "latest").await.0.status, StatusCode::NOT_FOUND);
 
-    sync_with(dir, 829, &root(), POOL, async |req: Request| {
+    sync_with(&feed, 829, &root(), POOL, async |req: Request| {
         assert_eq!(req.method(), Method::POST);
         assert_eq!(req.url().as_str(), format!("{POOL}/digest"));
         assert_eq!(req.headers()["accept"], "application/vnd.opentimestamps.v1");
@@ -99,7 +224,7 @@ async fn downloads_are_paired_and_idempotent_and_upgrade_the_nested_commitment()
     // The calendar can prepend time and append a nonce to the aggregate.
     let commitment = [&[1; 4][..], &Sha256::digest(digest)[..], &[2; 8][..]].concat();
     let url = format!("{CALENDAR}/timestamp/{}", hex::encode(&commitment));
-    sync_with(dir, 829, &root(), POOL, async |req: Request| {
+    sync_with(&feed, 829, &root(), POOL, async |req: Request| {
         assert_eq!(req.method(), Method::GET);
         assert_eq!(req.url().as_str(), url);
         Ok(None)
@@ -107,7 +232,7 @@ async fn downloads_are_paired_and_idempotent_and_upgrade_the_nested_commitment()
     .await?;
     assert_eq!(get(dir, "829.ots").await.1, original);
 
-    sync_with(dir, 829, &root(), POOL, async |req: Request| {
+    sync_with(&feed, 829, &root(), POOL, async |req: Request| {
         assert_eq!(req.url().as_str(), url);
         Ok(Some(upgrade()))
     })
@@ -127,9 +252,9 @@ async fn downloads_are_paired_and_idempotent_and_upgrade_the_nested_commitment()
                     && matches!(attestation, TimeAttestation::Bitcoin { height: 900000 })
             )
     );
-    sync_with(dir, 829, &root(), POOL, async |_| panic!("resubmission")).await?;
+    sync_with(&feed, 829, &root(), POOL, async |_| panic!("resubmission")).await?;
     assert!(
-        sync_with(dir, 829, &"cd".repeat(32), POOL, async |_| panic!(
+        sync_with(&feed, 829, &"cd".repeat(32), POOL, async |_| panic!(
             "conflicting root"
         ))
         .await
@@ -143,8 +268,9 @@ async fn downloads_are_paired_and_idempotent_and_upgrade_the_nested_commitment()
 async fn failed_submissions_cannot_replace_history_or_prevent_older_upgrades() -> Result<()> {
     let folder = tempfile::tempdir()?;
     let dir = folder.path();
+    let feed = Feed::open(dir);
     assert!(
-        sync_with(dir, 1, &root(), POOL, async |_| bail!("offline"))
+        sync_with(&feed, 1, &root(), POOL, async |_| bail!("offline"))
             .await
             .is_err()
     );
@@ -157,22 +283,25 @@ async fn failed_submissions_cannot_replace_history_or_prevent_older_upgrades() -
         pending("https://alice.btc.calendar.opentimestamps.org.other"),
     ] {
         assert!(
-            sync_with(dir, 1, &root(), POOL, async |_| Ok(Some(invalid.clone())))
+            sync_with(&feed, 1, &root(), POOL, async |_| Ok(Some(invalid.clone())))
                 .await
                 .is_err()
         );
     }
     assert_eq!(get(dir, "latest").await.0.status, StatusCode::NOT_FOUND);
-    sync_with(dir, 1, &root(), POOL, async |_| Ok(Some(pending(CALENDAR)))).await?;
+    sync_with(&feed, 1, &root(), POOL, async |_| {
+        Ok(Some(pending(CALENDAR)))
+    })
+    .await?;
     let original = get(dir, "1.ots").await.1;
     assert!(
-        sync_with(dir, 1, &root(), POOL, async |_| bail!("calendar offline"))
+        sync_with(&feed, 1, &root(), POOL, async |_| bail!("calendar offline"))
             .await
             .is_err()
     );
     assert_eq!(get(dir, "1.ots").await.1, original);
     assert!(
-        sync_with(dir, 2, &"bb".repeat(32), POOL, async |req: Request| {
+        sync_with(&feed, 2, &"bb".repeat(32), POOL, async |req: Request| {
             if req.method() == Method::GET {
                 Ok(Some(upgrade()))
             } else {
