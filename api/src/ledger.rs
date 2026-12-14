@@ -4,9 +4,11 @@ use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+use tokio::sync::watch;
 
 pub struct Ledger {
     db: Connection,
+    committed: watch::Sender<Checkpoint>,
 }
 
 // verus-boundary a550cfd6ef4c458763a0532d5a8448250e6c01121d06da03e7450e987c72415b Read signed SQLite integers and reject negative counts before exposing unsigned indices.
@@ -90,14 +92,20 @@ fn proof_path(db: &Connection, index: u64, size: u64, prefix: bool) -> Result<Ve
     Ok(hashes)
 }
 
-// verus-boundary bb23ba6dfcd97b3f169061e432645c19a9d77011ac809a68db14713571b6d1d5 Insert the computed SHA-256 root under its immutable SQLite checkpoint size.
-fn seal(db: &Connection, size: u64) -> Result<()> {
+// verus-boundary 7d3942086225ade84594a8ba8d2bae16f0095856747d95f75700ccdbe8375829 Insert the computed SHA-256 root under its immutable SQLite checkpoint size.
+fn seal(db: &Connection, size: u64) -> Result<Checkpoint> {
     let root = subtree(db, 0, size)?;
     db.execute(
         "INSERT INTO checkpoints VALUES(?,?)",
         params![i64::try_from(size)?, root],
     )?;
-    Ok(())
+    Ok(Checkpoint { size, root })
+}
+
+// verus-boundary 58ae4ce2cbd6cd82afe57f0a19193358fd9c3603770a0c2f42ba625de017df70 Read a SQLite checkpoint at the selected size or the latest committed size.
+fn read_checkpoint(db: &Connection, size: Option<u64>) -> Result<Checkpoint> {
+    Ok(db.query_row("SELECT size,root FROM checkpoints WHERE size=coalesce(?,(SELECT max(size) FROM checkpoints))",
+        [size.map(i64::try_from).transpose()?], |r|Ok(Checkpoint{size:number(r,0)?,root:r.get(1)?}))?)
 }
 
 impl Ledger {
@@ -113,7 +121,7 @@ impl Ledger {
             .optional()?)
     }
 
-    // verus-boundary 57a551fde9f5f4f6f41e5d57123c79840df4277caa857afb3c0e4c72dd6a0aa6 Open the SQLite file and initialize tables and triggers inside the audit transaction.
+    // verus-boundary 62db6c8c1f0db3a89a2292f047192992d046d9091cacdf7cdfe2555b7c07605a Open the SQLite file and initialize tables and triggers inside the audit transaction.
     pub fn open(dir: &Path) -> Result<Self> {
         fs::create_dir_all(dir)?;
         let file = dir.join("log.sqlite");
@@ -131,7 +139,8 @@ impl Ledger {
             }
             seal(&db, 0)?;
         }
-        let log = Self { db };
+        let committed = watch::Sender::new(read_checkpoint(&db, None)?);
+        let log = Self { db, committed };
         log.audit()?;
         log.db.execute_batch("COMMIT")?;
         Ok(log)
@@ -175,7 +184,7 @@ impl Ledger {
         Ok(())
     }
 
-    // verus-boundary 5b89520e38c080b7061f2584d94c7c0ce2f5076c4aca23145a8ce5bddd91c300 Apply the verified append decision to one immediate SQLite transaction including all new hashes.
+    // verus-boundary b50c98879c054e2fea25d5d7ddeecbce10c6f86cd7183010284e7cb52373f361 Apply the verified append decision to one immediate SQLite transaction including all new hashes.
     pub fn append(&mut self, id: &str, data: &Value) -> Result<u64> {
         ensure!(!id.is_empty(), "missing event ID");
         let tx = self
@@ -200,15 +209,20 @@ impl Ledger {
             params![i64::try_from(index)?, id, entry],
         )?;
         carry(&tx, index, &entry, true)?;
-        seal(&tx, index + 1)?;
+        let checkpoint = seal(&tx, index + 1)?;
         tx.commit()?;
+        self.committed.send_replace(checkpoint);
         Ok(index)
     }
 
-    // verus-boundary 0ec0a1d67b9a8c96d6ef91e1d37b9bc0deaac2584461721820ea7dd0645266c9 Decode the requested or maximum SQLite size and its matching digest.
+    // verus-boundary 8b027587b3ff66e1caa25c44eb6386c052640e45c089f4d76bc0607af499306a Subscribe to the last committed checkpoint through Tokio watch.
+    pub fn subscribe(&self) -> watch::Receiver<Checkpoint> {
+        self.committed.subscribe()
+    }
+
+    // verus-boundary 22f19c62530a6353676cdb99d48d34e5be837a46535567b23d5d4a3d27bb1f8f Decode the requested or maximum SQLite size and its matching digest.
     pub fn checkpoint(&self, size: Option<u64>) -> Result<Checkpoint> {
-        Ok(self.db.query_row("SELECT size,root FROM checkpoints WHERE size=coalesce(?,(SELECT max(size) FROM checkpoints))",
-            [size.map(i64::try_from).transpose()?], |r|Ok(Checkpoint{size:number(r,0)?,root:r.get(1)?}))?)
+        read_checkpoint(&self.db, size)
     }
 
     // verus-boundary ee9d5990f8a646a6b5c40498ebdb299c83e16ad99ba2ae50b4dab292e0c3e92e Use the verified page bounds in SQLite and serialize a descending JSON page.

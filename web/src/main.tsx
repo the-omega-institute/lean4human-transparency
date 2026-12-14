@@ -5,6 +5,7 @@ import {ArrowLeft, ArrowRight, Check, CircleAlert, Copy, Download, FileCheck2,
   X, Fingerprint, FileJson, ChevronRight, Network} from 'lucide-react'
 import {leaf, verify, verifySnapshot, validCheckpoint, type Proof, type Checkpoint, type Snapshot, type Step} from './verify.ts'
 import {readEvent, recordRoute, safeLink, validPage, type Field, type Page} from './display.ts'
+import {advance, subscribe, validAnchor, type Anchor, type Frame} from './live.ts'
 import './style.css'
 
 declare global {
@@ -20,7 +21,6 @@ document.documentElement.lang = t('zh-CN','en')
 document.title = t('Lean4Human 公开日志','Lean4Human Transparency')
 const cut = (s:string, size=8) => s.length <= size*2 ? s : s.slice(0,size)+'…'+s.slice(-size)
 type Inclusion = Extract<Proof,{kind:'inclusion'}>
-type Anchor = Checkpoint & {status:'pending'|'upgraded'}
 
 async function request<T>(path:string,signal?:AbortSignal):Promise<T> {
   const early = window.firstReads?.get(path)
@@ -30,8 +30,7 @@ async function request<T>(path:string,signal?:AbortSignal):Promise<T> {
   if (!response?.ok) throw Error('Unable to read '+path)
   const data=await response.json()
   if (path==='checkpoint' && !validCheckpoint(data)) throw Error('Invalid checkpoint')
-  if (path==='anchors/latest' && (!validCheckpoint(data) ||
-    !('status' in data) || (data.status!=='pending' && data.status!=='upgraded'))) throw Error('Invalid timestamp')
+  if (path==='anchors/latest' && !validAnchor(data)) throw Error('Invalid timestamp')
   if (path.startsWith('entries?') &&
       !validPage(data, Number(new URLSearchParams(path.split('?')[1]).get('before')))) throw Error('Invalid page')
   if (!data) throw Error('Empty response')
@@ -51,10 +50,11 @@ function useRead<T>(path:string|null) {
     return ()=>ctrl.abort()
   },[path,revision])
   const data = path === loaded?.path ? loaded.data : undefined
-  const pending = path === loaded?.path && loaded.error
+  const failed = path === loaded?.path && loaded.error
+  const pending = failed
     ? <button className="error" onClick={()=>retry(revision+1)}><RefreshCw/>{t('读取失败，重试','Unavailable. Retry')}</button>
     : <span role="status">{t('读取中…','Loading…')}</span>
-  return {data,pending,reload:()=>retry(revision+1)}
+  return {data,pending,failed,reload:()=>retry(revision+1)}
 }
 
 function CopyText({value,label=t('复制','Copy'),icon=<Copy/>}:{value:string,label?:string,icon?:ReactNode}) {
@@ -128,27 +128,27 @@ function HistoryView({current}:{current:Checkpoint}) {
   const [a,setA] = useState(String(Math.max(0,size-1)))
   const [b,setB] = useState(String(size))
   const valid = [a,b].every(s=>/^(0|[1-9]\d*)$/.test(s)) && +a<=+b && +b<=size
-  const [pair,setPair] = useState('')
-  const proof = useRead<Proof>(pair?'consistency/'+pair:null)
+  const [pair,setPair] = useState<{path:string,at:Checkpoint}>()
+  const proof = useRead<Proof>(pair?'consistency/'+pair.path:null)
   const [result,setResult] = useState<boolean>()
   const p=proof.data
   useEffect(()=>{
     let active=true
     setResult(undefined)
-    if (p?.kind==='consistency' && validCheckpoint(p.previous) && validCheckpoint(p.checkpoint) &&
-      p.previous.size+'/'+p.checkpoint.size===pair && (p.checkpoint.size!==size || p.checkpoint.root===current.root)) {
+    if (pair && p?.kind==='consistency' && validCheckpoint(p.previous) && validCheckpoint(p.checkpoint) &&
+      p.previous.size+'/'+p.checkpoint.size===pair.path && (p.checkpoint.size!==pair.at.size || p.checkpoint.root===pair.at.root)) {
       verify(p,p.previous).then(steps=>{if (active) setResult(steps!==null)})
         .catch(()=>{if(active)setResult(false)})
     } else if (p) setResult(false)
     return ()=>{active=false}
-  },[p,pair,current,size])
+  },[p,pair])
   return <section className="tool">
     <h1>{t('比较检查点','Compare checkpoints')}</h1>
-    <form onSubmit={e=>{e.preventDefault();if(valid)setPair(a+'/'+b)}}>
+    <form onSubmit={e=>{e.preventDefault();if(valid)setPair({path:a+'/'+b,at:current})}}>
       <div className="fields">{[a,b].map((v,i)=><label key={i}>
         {i?t('结束规模','End size'):t('起始规模','Start size')}
         <input type="number" min="0" max={size} required value={v} onChange={e=>{
-          (i?setB:setA)(e.target.value);setPair('');setResult(undefined)
+          (i?setB:setA)(e.target.value);setPair(undefined);setResult(undefined)
         }}/>
       </label>)}</div>
       <button className="action" disabled={!valid}><GitCompareArrows/>{t('检查一致性','Check consistency')}</button>
@@ -263,28 +263,44 @@ function Detail({index,size,current,expected,close}:{index:number,size:number,cu
 function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
   const [text,edit] = useState('')
   const [q,search] = useState('')
-  const [pages,setPages] = useState<number[]>([latest.size])
-  const cursor = pages.at(-1)!
-  const {data,pending} = useRead<Page>('entries?limit=20&before='+cursor+'&q='+encodeURIComponent(q))
+  const [pages,setPages] = useState<number[]>([])
+  const [view,show] = useState<{at:Checkpoint,previous?:{at:Checkpoint,page:Page}}>({at:latest})
+  const cursor = pages.at(-1) ?? view.at.size
+  const {data:page,pending,failed} = useRead<Page>('entries?limit=20&before='+cursor+'&q='+encodeURIComponent(q))
   const pinned = recordRoute(anchor)
+  // Finish the current page before jumping to the newest checkpoint. Keep the
+  // displayed rows and their proof size together while the next request runs.
+  useEffect(()=>{
+    if (!pages.length && !pinned && latest.size>cursor && (page || failed)) {
+      show({at:latest,previous:page?{at:view.at,page}:undefined})
+    }
+  },[pages,pinned,latest,cursor,page,failed,view])
+  const previous = !page && !failed ? view.previous : undefined
+  const data = page ?? previous?.page
+  const at = previous?.at ?? view.at
   const index = pinned?.index ?? data?.entries[0]?.index
-  const size = pinned?.size ?? latest.size
+  const size = pinned?.size ?? at.size
   const selected = data?.entries.find(row=>row.index===index)
-  const reset = () => {location.hash='records'}
+  const navigate = (stack:number[],checkpoint:Checkpoint) => {
+    show({at:checkpoint})
+    setPages(stack)
+    location.hash='records'
+  }
+  const reset = () => navigate([],latest)
   return <div className={'records '+(pinned?'open':'')}>
     <section className="listing">
-      <form className="search" onSubmit={e=>{e.preventDefault();search(text.trim());setPages([latest.size]);reset()}}>
+      <form className="search" onSubmit={e=>{e.preventDefault();search(text.trim());reset()}}>
         <Search/><input value={text} maxLength={256} type="search" placeholder={t('搜索标题、事件 ID 或原文','Search title, event ID or content')}
          aria-label={t('搜索记录','Search records')} onChange={e=>edit(e.target.value)}/>
-        {(text || q) && <button type="button" title={t('清除','Clear')} onClick={()=>{edit('');search('');setPages([latest.size]);reset()}}><X/></button>}
+        {(text || q) && <button type="button" title={t('清除','Clear')} onClick={()=>{edit('');search('');reset()}}><X/></button>}
         <button type="submit" className="action">{t('搜索','Search')}</button>
       </form>
       <div className="line tablehead"><h2>{q?t('搜索结果','Results'):t('事件记录','Records')}</h2>
-        <div className="actions"><button title={t('上一页','Previous page')} disabled={pages.length<2}
-          onClick={()=>{setPages(pages.slice(0,-1));reset()}}><ArrowLeft/></button>
-          {pages.length}
+        <div className="actions"><button title={t('上一页','Previous page')} disabled={!pages.length}
+          onClick={()=>navigate(pages.slice(0,-1),pages.length===1?latest:at)}><ArrowLeft/></button>
+          {pages.length+1}
           <button title={t('下一页','Next page')} disabled={!data?.nextBefore}
-            onClick={()=>{if(data?.nextBefore)setPages([...pages,data.nextBefore]);reset()}}><ArrowRight/></button></div>
+            onClick={()=>{if(data?.nextBefore)navigate([...pages,data.nextBefore],at)}}><ArrowRight/></button></div>
       </div>
       {!data ? pending : !data.entries.length?<p>{q?t('无匹配记录','No matching records'):t('尚未收录事件','No entries yet')}</p>:
         <div className="rows">{data.entries.map(row=>{
@@ -292,7 +308,7 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
           const info=event.details?.presentation
           const title=info?.title || event.id || t('原始记录','Raw entry')
           return <a className="record" aria-current={row.index===index} key={row.index}
-             href={'#record/'+row.index+'/'+latest.size}>
+             href={'#record/'+row.index+'/'+at.size}>
             <code>#{row.index}</code>
             <span className="subject"><b title={title}>{title}</b>
               <small>{info?.subtitle && <span title={info.subtitle}>{info.subtitle}</span>}<time>{event.at}</time></small></span>
@@ -300,7 +316,7 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
           </a>
         })}</div>}
     </section>
-    {index!==undefined && <Detail key={index+'/'+size} index={index} size={size} current={latest} expected={selected?.entry} close={reset}/>}
+    {index!==undefined && <Detail key={index+'/'+size} index={index} size={size} current={at} expected={selected?.entry} close={()=>{location.hash='records'}}/>}
   </div>
 }
 
@@ -349,13 +365,12 @@ function Local() {
   </section>
 }
 
-function Anchors({current}:{current:Checkpoint}) {
-  const {data,pending}=useRead<Anchor|null>('anchors/latest')
+function Anchors({current,data,pending}:{current:Checkpoint,data?:Anchor|null,pending:ReactNode}) {
   return <section className="timestamp">
     <strong>OpenTimestamps</strong>
     {data===undefined ? pending : data===null ? <span>{t('暂无时间戳','No timestamp yet')}</span> : <>
       <code title={data.root}>#{data.size} · {cut(data.root)}</code>
-      <span>{data.status==='pending'?t('等待 Bitcoin 确认','Pending Bitcoin confirmation'):
+      <span>{data.status==='pending'?t('日历已收件，Bitcoin 尚未确认','Calendar receipt available · Bitcoin unconfirmed'):
         t('已取得 Bitcoin 证明，需独立核验','Bitcoin proof available · verify independently')}</span>
       {(data.size>current.size || (data.size===current.size && data.root!==current.root)) &&
         <span className="error">{t('与当前检查点不匹配','Checkpoint mismatch')}</span>}
@@ -367,11 +382,42 @@ function Anchors({current}:{current:Checkpoint}) {
   </section>
 }
 
+function Online({anchor}:{anchor:string}) {
+  const checkpoint=useRead<Checkpoint>('checkpoint')
+  const receipt=useRead<Anchor|null>('anchors/latest')
+  const [live,set]=useState<Partial<Frame>>({})
+  const [offline,disconnect]=useState(false)
+  useEffect(()=>subscribe(frame=>{
+    set(last=>advance(last,frame))
+    disconnect(false)
+  },undefined,()=>disconnect(true)),[])
+  useEffect(()=>{
+    set(last=>advance(last,{checkpoint:checkpoint.data,anchor:receipt.data}))
+  },[checkpoint.data,receipt.data])
+  const cp=live.checkpoint
+  if (!cp) return checkpoint.pending
+  return <>
+    <div className="summary">
+      <div className="metric"><Fingerprint/><div><small>{t('检查点','Checkpoint')}</small><strong>#{cp.size}</strong></div></div>
+      <div className="metric">
+        <div><small>{t('树根','Merkle root')}</small><code title={cp.root}>{cut(cp.root,12)}</code></div>
+        <CopyText value={cp.root} label={t('复制树根','Copy root')}/>
+      </div>
+      <div className="actions">
+        <DownloadFile value={cp} name={'checkpoint-'+cp.size+'.json'}>{t('检查点','Checkpoint')}</DownloadFile>
+        <DownloadHistory cp={cp}/>
+        <button title={t('刷新','Refresh')} onClick={()=>{checkpoint.reload();receipt.reload()}}><RefreshCw/></button>
+      </div>
+    </div>
+    {offline && <small role="status">{t('实时连接已断开，正在重连…','Live updates disconnected. Reconnecting…')}</small>}
+    <Anchors current={cp} data={live.anchor} pending={receipt.pending}/>
+    {anchor==='#compare' ? <HistoryView current={cp}/> : <Records latest={cp} anchor={anchor}/>}
+  </>
+}
+
 function App() {
   const [anchor,route] = useState(location.hash)
   const mode = anchor==='#compare'?'compare':anchor==='#verify'?'verify':'records'
-  const checkpoint = useRead<Checkpoint>(mode==='verify'?null:'checkpoint')
-  const cp = checkpoint.data
   useEffect(()=>{
     const sync = ()=>{route(location.hash);window.scrollTo(0,0)}
     window.addEventListener('hashchange',sync)
@@ -388,23 +434,7 @@ function App() {
       <button className="language" onClick={()=>{try {localStorage.setItem('language',t('en','zh'));location.reload()} catch {alert(t('无法保存语言偏好','Unable to save language preference'))}}}><Globe/>{t('English','中文')}</button>
     </div></header>
     <main>
-      {mode==='verify'? <Local/> : !cp? checkpoint.pending : <>
-        <div className="summary">
-          <div className="metric"><Fingerprint/><div><small>{t('检查点','Checkpoint')}</small><strong>#{cp.size}</strong></div></div>
-          <div className="metric">
-            <div><small>{t('树根','Merkle root')}</small><code title={cp.root}>{cut(cp.root,12)}</code></div>
-            <CopyText value={cp.root} label={t('复制树根','Copy root')}/>
-          </div>
-          <div className="actions">
-            <DownloadFile value={cp} name={'checkpoint-'+cp.size+'.json'}>{t('检查点','Checkpoint')}</DownloadFile>
-            <DownloadHistory cp={cp}/>
-            <button title={t('刷新','Refresh')} onClick={checkpoint.reload}><RefreshCw/></button>
-          </div>
-        </div>
-        <Anchors current={cp}/>
-        {mode==='records' ? <Records key={cp.root} latest={cp} anchor={anchor}/> :
-         <HistoryView key={cp.root} current={cp}/>}
-      </>}
+      {mode==='verify'? <Local/> : <Online anchor={anchor}/>}
     </main>
   </>
 }

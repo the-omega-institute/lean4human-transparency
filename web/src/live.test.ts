@@ -1,0 +1,98 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {advance, subscribe, type Frame} from './live.ts'
+
+const checkpoint={size:7,root:'a'.repeat(64)}
+const next={size:8,root:'b'.repeat(64)}
+const pending={...checkpoint,calendar:'https://example.org',status:'pending' as const}
+const upgraded={...pending,status:'upgraded' as const}
+
+test('a checkpoint is immediately visible and the receipt can advance independently',()=>{
+  const first=advance({},{checkpoint,anchor:null})
+  assert.deepEqual(first,{checkpoint,anchor:null})
+  const received=advance(first,{checkpoint,anchor:pending})
+  assert.equal(received.anchor,pending)
+  const newer=advance(received,{checkpoint:next})
+  assert.deepEqual(newer,{checkpoint:next,anchor:pending})
+  const latest=advance(newer,{checkpoint:next,anchor:upgraded})
+  assert.deepEqual(latest,{checkpoint:next,anchor:upgraded})
+  for (const stale of [{checkpoint},{anchor:null},{anchor:pending},{checkpoint:next,anchor:upgraded},
+    {checkpoint:{...next,root:checkpoint.root}},{anchor:{...upgraded,size:6}}]) {
+    assert.equal(advance(latest,stale),latest)
+  }
+  assert.equal(advance(latest,{anchor:{...pending,...next}}).anchor?.status,'pending')
+})
+
+class Socket {
+  onmessage:WebSocket['onmessage']=null
+  onclose:WebSocket['onclose']=null
+  closed=false
+  push(data:string) {this.onmessage?.call(this as unknown as WebSocket,new MessageEvent('message',{data}))}
+  close() {
+    this.closed=true
+    this.onclose?.call(this as unknown as WebSocket,new Event('close') as CloseEvent)
+  }
+}
+
+test('reconnect backs off, catches up from the new snapshot, and stops on local verification',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const sockets:Socket[]=[]
+  const frames:Frame[]=[]
+  const stop=subscribe(frame=>frames.push(frame),()=>{
+    const socket=new Socket()
+    sockets.push(socket)
+    return socket
+  })
+  sockets[0].close()
+  t.mock.timers.tick(999)
+  assert.equal(sockets.length,1)
+  t.mock.timers.tick(1)
+  sockets[1].close()
+  t.mock.timers.tick(1999)
+  assert.equal(sockets.length,2)
+  t.mock.timers.tick(1)
+  const snapshot={checkpoint:next,anchor:pending}
+  sockets[2].push(JSON.stringify(snapshot))
+  assert.deepEqual(frames,[snapshot])
+  sockets[2].close()
+  t.mock.timers.tick(1000)
+  stop()
+  assert.ok(sockets[3].closed)
+  sockets[3].push(JSON.stringify(snapshot))
+  t.mock.timers.tick(60000)
+  assert.equal(sockets.length,4)
+  assert.deepEqual(frames,[snapshot])
+})
+
+test('invalid snapshots never replace valid data and leaving during backoff cancels retry',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let attempts=0
+  const socket=new Socket()
+  const stop=subscribe(()=>assert.fail('invalid frame'),()=>{attempts++;return socket})
+  for (const frame of ['{','null',JSON.stringify({checkpoint}),
+    JSON.stringify({checkpoint:{size:-1,root:next.root},anchor:null}),
+    JSON.stringify({checkpoint,anchor:{...pending,status:'verified'}})]) socket.push(frame)
+  socket.close()
+  stop()
+  t.mock.timers.tick(60000)
+  assert.equal(attempts,1)
+})
+
+test('an unavailable socket constructor backs off up to 30 seconds',t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let attempts=0
+  const stop=subscribe(()=>assert.fail('unexpected frame'),()=>{
+    attempts++
+    throw Error('offline')
+  })
+  for (const seconds of [1,2,4,8,16,30,30]) {
+    const before=attempts
+    t.mock.timers.tick(seconds*1000-1)
+    assert.equal(attempts,before)
+    t.mock.timers.tick(1)
+    assert.equal(attempts,before+1)
+  }
+  stop()
+  t.mock.timers.tick(60000)
+  assert.equal(attempts,8)
+})

@@ -6,7 +6,7 @@ version = "0.1.0"
 
 [dependencies]
 anyhow = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 chrono = {version = "0.4", default-features = false, features = ["clock"]}
 hex = "0.4"
 opentimestamps-client = "0.1"
@@ -15,10 +15,12 @@ rusqlite = {version = "0.38", features = ["bundled"]}
 serde = {version="1",features=["derive"]}
 serde_json = {version="1", features=["preserve_order"]}
 sha2 = "0.10"
-tokio = {version = "1", features = ["macros","rt-multi-thread","time","net","signal","fs"]}
+tokio = {version = "1", features = ["macros","rt-multi-thread","time","net","signal","fs","sync"]}
 
 [dev-dependencies]
+futures-util = { version = "0.3", default-features = false }
 tempfile = "3"
+tokio-tungstenite = "0.29"
 tower = { version="0.5", features=["util"] }
 
 [lints.rust]

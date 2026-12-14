@@ -66,12 +66,33 @@
 | 只读接口 | 读者用途 |
 | --- | --- |
 | `/v1/checkpoint`、`/v1/checkpoint/7` | 获取最新或固定规模和根 |
+| `/v1/ws` | 只读 WebSocket。连接后先发当前检查点和最近回执，任一变化时推送最新快照 |
 | `/v1/entries?q=...&limit=20` | 倒序检索，按 nextBefore 传入 before |
 | `/v1/snapshot/7?start=0&limit=100` | 固定规模顺序下载，按 nextStart 翻页至 null |
 | `/v1/inclusion/0/7` | 核对第 0 项在规模 7 的包含路径 |
 | `/v1/consistency/7/12` | 核对从 7 到 12 只追加 |
 | `/v1/anchors/latest` | 查看最近已获回执的规模、根和状态，未取得时返回 404 |
 | `/v1/anchors/7.txt`、`/v1/anchors/7.ots` | 下载同一规模的根文件和标准分离证明 |
+
+### 实时更新
+
+[实时更新路线图](https://github.com/the-omega-institute/lean4human-transparency/issues/25) 处理已打开的页面停留在旧规模的问题。例如，页面停在规模 7 时，日志提交了第 8 条记录，即使日历离线，读者也应看到规模 8。实时性从本服务提交事务算起，外部来源的采集周期不变。
+
+```text
+Ledger.append -- SQLite 提交成功 --> 检查点 ----+
+    失败、重复 -> 无变化                        |
+                                               +-> Axum /v1/ws -> 浏览器
+日历收件或路径升级 -> 回执落库 -> 最新回执 ------+         |             |
+    旧规模升级 -> 仍可按规模下载                     重连发首帧      HTTP 固定规模取证
+```
+
+服务发送 JSON 文本帧。`checkpoint` 与 `/v1/checkpoint` 同形，`anchor` 与 `/v1/anchors/latest` 同形，暂无可用回执时为 `null`。回执可落后于检查点。日历收件后立即发布 `pending`，取得路径后可在同规模发布 `upgraded`。两者均不代表服务已验证 Bitcoin 区块。客户端无需发送订阅消息。
+
+两个写者各用 Tokio watch 保留一个最新值。网络写入不占用账本锁。慢连接可跳过中间快照，若需逐条同步，按已保存的规模从 `/v1/snapshot/{size}?start=...` 补读并核对一致性证明。服务每 25 秒发一次 Ping，下一次仍未收到 Pong 或写入超过 10 秒时结束连接。重启从两个 SQLite 库恢复快照，无需迁移卷。
+
+在线浏览器保留首屏 HTTP 请求和手动刷新，断线后退避重连。首页按新规模读取记录，保留搜索条件。翻看旧页或固定记录时不改变所选位置。本机核验页不订阅。HTTPS 站点使用同源 WSS，代理必须允许升级连接。
+
+### 静态浏览器
 
 [静态前端路线图](https://github.com/the-omega-institute/lean4human-transparency/issues/16) 解决首次打开等待与重复传输。旧版在 Chrome、下行 1.6 Mbps、延迟 150 毫秒的三次独立加载中，首次内容绘制中位数为 1.97 秒，首条记录出现中位数为 2.35 秒。普通刷新仍需约 272 KB 静态资源。验收使用同样的限速和记录列表、详情元素，分别比较首次绘制与实际数据出现时间。
 
