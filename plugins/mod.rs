@@ -1,15 +1,24 @@
 //! The only code aware of data sources. Each plugin owns its event namespace.
 pub mod lean4human;
 pub mod lean4human_policy;
+mod live;
 use crate::{policy, server::Shared};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{env::VarError, future::Future, pin::Pin, sync::Arc, time::Duration};
-use tokio::{sync::Notify, task::JoinSet};
+use tokio::{
+    sync::{Notify, watch},
+    task::JoinSet,
+};
 
 pub type PageFuture<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
 pub trait Source: Sync {
     fn get(&self, path: String) -> PageFuture<'_>;
+    fn subscribe<'a>(
+        &'a self,
+        path: &'static str,
+        updates: &'a watch::Sender<Value>,
+    ) -> Collection<'a>;
 }
 
 pub struct PublicSite {
@@ -17,6 +26,15 @@ pub struct PublicSite {
     http: reqwest::Client,
 }
 impl Source for PublicSite {
+    // verus-boundary 150187413a842930b5bd1b2a634dc0bbea635e17ea975bf5aeeec7f5ae3e59af Forward the authorized origin, static path and watch channel to the WSS transport.
+    fn subscribe<'a>(
+        &'a self,
+        path: &'static str,
+        updates: &'a watch::Sender<Value>,
+    ) -> Collection<'a> {
+        Box::pin(live::socket(&self.base, path, updates))
+    }
+
     // verus-boundary 7b674672d4eb84b0ee58ed944e46196012f52dd0fa3d3992c5c1cc2d38f21521 Apply source_status to the same-origin HTTP response before decoding JSON.
     fn get(&self, path: String) -> PageFuture<'_> {
         Box::pin(async move {
@@ -42,29 +60,57 @@ impl PublicSite {
 }
 
 pub type Collection<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+pub type Follow = for<'a> fn(&'a dyn Source, Sink<'a>, &'a Notify, &'a Notify) -> Collection<'a>;
 #[derive(Clone, Copy)]
 pub struct Plugin {
     pub name: &'static str,
     pub url_env: &'static str,
     pub collect: for<'a> fn(&'a dyn Source, Sink<'a>) -> Collection<'a>,
+    pub follow: Option<Follow>,
 }
 pub const PLUGINS: &[Plugin] = &[Plugin {
     name: "lean4human",
     url_env: "SOURCE_URL",
     collect: lean4human::collect,
+    follow: Some(live::follow),
 }];
 
 // Sibling collector modules cannot access a ledger handle or change this namespace.
 mod scoped {
     use super::*;
     use sha2::{Digest, Sha256};
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, Weak},
+    };
 
+    type Readers = HashMap<String, Weak<tokio::sync::Mutex<()>>>;
+
+    #[derive(Clone)]
     pub struct Sink<'a> {
         namespace: &'a str,
         log: &'a Shared,
+        readers: Arc<Mutex<Readers>>,
     }
 
     impl Sink<'_> {
+        // Serialize only competing reads of the same problem. Otherwise an older
+        // response from the sweep could undo a newer observation in the log.
+        // verus-boundary 30054951fa194601dbc174e233a8188bd226e40899dc9818204873271d2c9f60 Acquire the Tokio guard for this in-flight detail read without locking the ledger.
+        pub(super) async fn reading(&self, key: &str) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+            let lock = {
+                let mut readers = self
+                    .readers
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("reader lock poisoned"))?;
+                readers.retain(|_, v| v.strong_count() > 0);
+                let entry = readers.entry(key.to_owned()).or_default();
+                let lock = entry.upgrade().unwrap_or_default();
+                *entry = Arc::downgrade(&lock);
+                lock
+            };
+            Ok(lock.lock_owned().await)
+        }
         // verus-boundary 402a6f1a7e26ba4eeef85f78222b992a800ac5c9763b6457532b4f4e18ef7e35 Check the event namespace using route before obtaining the ledger lock.
         fn authorize(&self, id: &str) -> Result<std::sync::MutexGuard<'_, crate::ledger::Ledger>> {
             let (namespace, key) = id.split_once(':').unwrap_or_default();
@@ -113,15 +159,18 @@ mod scoped {
     }
 
     impl Plugin {
-        // verus-boundary bab4410227dc2fc78e1b70cdbe16f00ca25eeca7d9ee881de41692e0b434060d Pass only the configured source and its scoped sink to the collector.
+        // verus-boundary 49aae9965d974f25b8a5dd9a1e97d890224cde43443dac033c57567711c01933 Attach the registered namespace to the shared ledger and per-source in-flight reads.
+        pub(super) fn sink<'a>(&self, log: &'a Shared) -> Sink<'a> {
+            Sink {
+                namespace: self.name,
+                log,
+                readers: Arc::default(),
+            }
+        }
+
+        // verus-boundary 8220ba5bbe700a72fcbe8e1ad91ddefae263102f4faefadef56a07066f12da6f Pass only the configured source and its scoped sink to the collector.
         pub fn scan<'a>(&'a self, origin: &'a dyn Source, log: &'a Shared) -> Collection<'a> {
-            (self.collect)(
-                origin,
-                Sink {
-                    namespace: self.name,
-                    log,
-                },
-            )
+            (self.collect)(origin, self.sink(log))
         }
     }
 }
@@ -147,7 +196,7 @@ fn configured(value: Result<String, VarError>) -> Result<Option<reqwest::Url>> {
 
 pub const INTERVAL: Duration = Duration::from_secs(3600);
 
-// verus-boundary 4c223cd9c03ab04ca5bd2760c5a0130a50144b9ce0f3485f0940e6a0231449f7 Run one Tokio task per configured origin and signal completion without retaining a ledger lock.
+// verus-boundary f496ef1ad850aa75002483ddfe0ef587556499615e41c868bf6ef57897d0a494 Run one Tokio task per configured origin and signal completion without retaining a ledger lock.
 pub fn start<S: Source + Send + 'static>(
     plugins: &[Plugin],
     log: &Shared,
@@ -173,23 +222,43 @@ pub fn start<S: Source + Send + 'static>(
         let log = log.clone();
         let completed = completed.clone();
         jobs.spawn(async move {
-            loop {
-                match plugin.scan(&site, &log).await {
-                    Err(error) => eprintln!("{}: {error:#}", plugin.name),
-                    Ok(()) => {
-                        if let Ok(ledger) = log.lock()
-                            && let Ok(c) = ledger.checkpoint(None)
-                        {
-                            println!(
-                                "{}",
-                                serde_json::json!({"source":plugin.name,"collected":c})
-                            );
+            let sink = plugin.sink(&log);
+            let reconcile = Notify::new();
+            let periodic = async {
+                if plugin.follow.is_some() {
+                    // Establish the initial cursor before scanning, even on a quiet stream.
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(2), reconcile.notified()).await;
+                }
+                loop {
+                    match (plugin.collect)(&site, sink.clone()).await {
+                        Err(error) => eprintln!("{}: {error:#}", plugin.name),
+                        Ok(()) => {
+                            if let Ok(ledger) = log.lock()
+                                && let Ok(c) = ledger.checkpoint(None)
+                            {
+                                println!(
+                                    "{}",
+                                    serde_json::json!({"source":plugin.name,"collected":c})
+                                );
+                            }
                         }
                     }
+                    completed.notify_one();
+                    tokio::select! {
+                        _=tokio::time::sleep(INTERVAL)=>(),
+                        _=reconcile.notified()=>(),
+                    }
                 }
-                completed.notify_one();
-                tokio::time::sleep(INTERVAL).await;
-            }
+            };
+            let stream = async {
+                if let Some(follow) = plugin.follow {
+                    if let Err(error) = follow(&site, sink.clone(), &reconcile, &completed).await {
+                        eprintln!("{} subscription stopped: {error:#}", plugin.name);
+                    }
+                }
+            };
+            tokio::join!(periodic, stream);
         });
     }
     jobs

@@ -276,6 +276,13 @@ use transparency::plugins::{PLUGINS, PageFuture, Plugin, Source};
 
 struct Pages(Mutex<VecDeque<serde_json::Value>>);
 impl Source for Pages {
+    fn subscribe<'a>(
+        &'a self,
+        _: &'static str,
+        _: &'a tokio::sync::watch::Sender<serde_json::Value>,
+    ) -> transparency::plugins::Collection<'a> {
+        panic!("a one-shot scan only uses HTTP")
+    }
     fn get(&self, path: String) -> PageFuture<'_> {
         Box::pin(async move {
             let mut pages = self.0.lock().unwrap();
@@ -324,6 +331,7 @@ async fn source_identity_fields_and_recovery() -> anyhow::Result<()> {
         Plugin {
             url_env: "MOCK_URL",
             name: "wrong",
+            follow: None,
             collect: |_, sink| {
                 Box::pin(async move { sink.append("lean4human:other", &json!(true)) })
             },
@@ -331,6 +339,7 @@ async fn source_identity_fields_and_recovery() -> anyhow::Result<()> {
         Plugin {
             url_env: "MOCK_URL",
             name: "independent",
+            follow: None,
             collect: |_, sink| Box::pin(async move { sink.append("independent:2", &json!(true)) }),
         },
     ];
