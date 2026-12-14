@@ -19,6 +19,13 @@ struct Origin {
 }
 
 impl Source for Origin {
+    fn subscribe<'a>(
+        &'a self,
+        _: &'static str,
+        _: &'a tokio::sync::watch::Sender<Value>,
+    ) -> Collection<'a> {
+        panic!("no subscription registered")
+    }
     fn get(&self, path: String) -> PageFuture<'_> {
         Box::pin(async move {
             assert_eq!(path, "/records");
@@ -45,11 +52,13 @@ fn collect<'a>(source: &'a dyn Source, sink: Sink<'a>) -> Collection<'a> {
 
 const FIRST: Plugin = Plugin {
     name: "first",
+    follow: None,
     url_env: "FIRST_SOURCE_URL",
     collect,
 };
 const SECOND: Plugin = Plugin {
     name: "second",
+    follow: None,
     url_env: "SECOND_SOURCE_URL",
     collect,
 };

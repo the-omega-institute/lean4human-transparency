@@ -2,6 +2,26 @@
 use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
+    ok == (epoch_valid && ids_valid && count <= 128 && count <= end && (count > 0 || end == 0)),
+))]
+pub fn window(end: u64, count: u64, epoch_valid: bool, ids_valid: bool) -> bool {
+    epoch_valid && ids_valid && count <= 128 && count <= end && (count > 0 || end == 0)
+}
+
+// None requires a fresh catalog sweep. Some(0) is a duplicate publication.
+#[cfg_attr(verus_keep_ghost,verus_spec(result => ensures
+    (same_epoch && seen <= end && end - seen <= count) ==> result == Some((end - seen) as u64),
+    (!same_epoch || seen > end || end - seen > count) ==> result.is_none(),
+))]
+pub fn missing(same_epoch: bool, seen: u64, end: u64, count: u64) -> Option<u64> {
+    if same_epoch && seen <= end && end - seen <= count {
+        Some(end - seen)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
     ok == (!more || (is_last && decreasing)),
 ))]
 pub fn cursor(more: bool, is_last: bool, decreasing: bool) -> bool {

@@ -11,8 +11,8 @@ fn github_id(s: &str) -> bool {
         s.bytes().all(|b| b.is_ascii_digit()),
     )
 }
-// verus-boundary 8b94b690fd7042bae16d076a66f373bd410b8a95ba751cd7666ff9574247f4a1 Remove the public problem prefix and apply problem to the ASCII identifier.
-fn problem_id(s: &str) -> bool {
+// verus-boundary 1f4b1e3bc0463ee6cfd94fcc1e02e7e6fe4daa2f88f8d81405b33f7162059550 Remove the public problem prefix and apply problem to the ASCII identifier.
+pub(super) fn problem_id(s: &str) -> bool {
     s.strip_prefix("L4H-").is_some_and(|id| {
         policy::problem(
             id.len(),
@@ -267,9 +267,10 @@ fn observation(page: &Value, row: &Value, event: &str, data: &Value) -> Value {
         "presentation":{"title":title,"subtitle":subtitle,"fields":fields}})
 }
 
-// verus-boundary d6bcc1c8667a47b6ac1712d1248750813d2037237c13d89cbbd2578179465eb9 Decode both verdict streams and apply binding, receipt and same_event before sending records to the scoped sink.
-async fn receipts(source: &dyn Source, sink: &Sink<'_>, id: &str) -> Result<()> {
+// verus-boundary 71185c68ad20822f8a08f0150b9f3d004b603cc7cdc5c33e4e4986c4c61c1f3f Decode both verdict streams and apply binding, receipt and same_event before sending records to the scoped sink.
+pub(super) async fn receipts(source: &dyn Source, sink: &Sink<'_>, id: &str) -> Result<()> {
     ensure!(problem_id(id), "invalid problem ID");
+    let _reading = sink.reading(id).await?;
     let mut binding = None;
     let mut before: [Option<String>; 2] = [None, None];
     loop {
