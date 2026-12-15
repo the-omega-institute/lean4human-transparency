@@ -2,14 +2,17 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{
     env::VarError,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use tokio::{sync::Notify, time::timeout};
 use transparency::{
     ledger::Ledger,
     merkle::{Snapshot, verify_snapshot},
-    plugins::{self, Collection, PageFuture, Plugin, Sink, Source},
+    plugins::{self, Collection, PageFuture, Plugin, Sink, Source, SourceUpdate},
 };
 
 struct Origin {
@@ -19,11 +22,7 @@ struct Origin {
 }
 
 impl Source for Origin {
-    fn subscribe<'a>(
-        &'a self,
-        _: &'static str,
-        _: &'a tokio::sync::watch::Sender<Value>,
-    ) -> Collection<'a> {
+    fn subscribe(&self, _: &'static str, _: SourceUpdate) -> Collection<'_> {
         panic!("no subscription registered")
     }
     fn get(&self, path: String) -> PageFuture<'_> {
@@ -62,6 +61,56 @@ const SECOND: Plugin = Plugin {
     url_env: "SECOND_SOURCE_URL",
     collect,
 };
+
+struct RecoveringOrigin(Arc<AtomicUsize>);
+
+impl Source for RecoveringOrigin {
+    fn subscribe(&self, _: &'static str, _: SourceUpdate) -> Collection<'_> {
+        panic!("no subscription registered")
+    }
+
+    fn get(&self, path: String) -> PageFuture<'_> {
+        Box::pin(async move {
+            assert_eq!(path, "/records");
+            if matches!(self.0.fetch_add(1, Ordering::Relaxed), 0..=7 | 10) {
+                bail!("public source HTTP 503");
+            }
+            Ok(json!({"id":"second:1","value":"ok"}))
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_sweeps_retry_with_backoff_then_resume_the_regular_interval() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let log = Arc::new(Mutex::new(Ledger::open(folder.path())?));
+    let completed = Arc::new(Notify::new());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut jobs = plugins::start(
+        &[SECOND],
+        &log,
+        &completed,
+        |_| Ok("https://healthy.example".into()),
+        |_| Ok(RecoveringOrigin(calls.clone())),
+    );
+
+    let mut last = tokio::time::Instant::now();
+    let delays = [0, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600, 3600, 60];
+    for (index, seconds) in delays.into_iter().enumerate() {
+        timeout(Duration::from_secs(seconds + 1), completed.notified()).await?;
+        let now = tokio::time::Instant::now();
+        assert_eq!(now.duration_since(last), Duration::from_secs(seconds));
+        assert_eq!(calls.load(Ordering::Relaxed), index + 1);
+        let size = log.lock().unwrap().checkpoint(None)?.size;
+        assert_eq!(size, u64::from(index >= 8));
+        last = now;
+    }
+    jobs.shutdown().await;
+    let checkpoint = log.lock().unwrap().checkpoint(None)?;
+    let page: Snapshot = serde_json::from_value(log.lock().unwrap().snapshot(1, 0, 1)?)?;
+    assert!(verify_snapshot(&[page], &checkpoint));
+    Ok(())
+}
 
 #[tokio::test]
 async fn separate_origins_progress_while_a_peer_is_suspended_and_replay_after_removal() -> Result<()>

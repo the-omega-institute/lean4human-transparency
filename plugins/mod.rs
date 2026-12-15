@@ -6,19 +6,15 @@ use crate::{policy, server::Shared};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{env::VarError, future::Future, pin::Pin, sync::Arc, time::Duration};
-use tokio::{
-    sync::{Notify, watch},
-    task::JoinSet,
-};
+use tokio::{sync::Notify, task::JoinSet};
 
 pub type PageFuture<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
+/// Returns true when the subscriber accepts the incoming value.
+pub type SourceUpdate = Arc<dyn Fn(Value) -> bool + Send + Sync>;
+
 pub trait Source: Sync {
     fn get(&self, path: String) -> PageFuture<'_>;
-    fn subscribe<'a>(
-        &'a self,
-        path: &'static str,
-        updates: &'a watch::Sender<Value>,
-    ) -> Collection<'a>;
+    fn subscribe(&self, path: &'static str, update: SourceUpdate) -> Collection<'_>;
 }
 
 pub struct PublicSite {
@@ -26,13 +22,9 @@ pub struct PublicSite {
     http: reqwest::Client,
 }
 impl Source for PublicSite {
-    // verus-boundary 150187413a842930b5bd1b2a634dc0bbea635e17ea975bf5aeeec7f5ae3e59af Forward the authorized origin, static path and watch channel to the WSS transport.
-    fn subscribe<'a>(
-        &'a self,
-        path: &'static str,
-        updates: &'a watch::Sender<Value>,
-    ) -> Collection<'a> {
-        Box::pin(live::socket(&self.base, path, updates))
+    // verus-boundary 1bc1ea30cca179094ba4906a872acf6595ba4dcc37178b73c640c60850704624 Forward the authorized origin, static path and plugin callback to the WSS transport.
+    fn subscribe(&self, path: &'static str, update: SourceUpdate) -> Collection<'_> {
+        Box::pin(live::socket(&self.base, path, update))
     }
 
     // verus-boundary 7b674672d4eb84b0ee58ed944e46196012f52dd0fa3d3992c5c1cc2d38f21521 Apply source_status to the same-origin HTTP response before decoding JSON.
@@ -195,8 +187,9 @@ fn configured(value: Result<String, VarError>) -> Result<Option<reqwest::Url>> {
 }
 
 pub const INTERVAL: Duration = Duration::from_secs(3600);
+const FIRST_SWEEP_RETRY: Duration = Duration::from_secs(60);
 
-// verus-boundary f496ef1ad850aa75002483ddfe0ef587556499615e41c868bf6ef57897d0a494 Run one Tokio task per configured origin and signal completion without retaining a ledger lock.
+// verus-boundary fed3fc15fa624d7127590d4e8f6030cd4de828af6f3c76b4a89950c36e985e7f Run one Tokio task per configured origin and signal completion without retaining a ledger lock.
 pub fn start<S: Source + Send + 'static>(
     plugins: &[Plugin],
     log: &Shared,
@@ -225,15 +218,25 @@ pub fn start<S: Source + Send + 'static>(
             let sink = plugin.sink(&log);
             let reconcile = Notify::new();
             let periodic = async {
+                let mut retry = FIRST_SWEEP_RETRY;
                 if plugin.follow.is_some() {
                     // Establish the initial cursor before scanning, even on a quiet stream.
                     let _ =
                         tokio::time::timeout(Duration::from_secs(2), reconcile.notified()).await;
                 }
                 loop {
-                    match (plugin.collect)(&site, sink.clone()).await {
-                        Err(error) => eprintln!("{}: {error:#}", plugin.name),
+                    let delay = match (plugin.collect)(&site, sink.clone()).await {
+                        Err(error) => {
+                            eprintln!("{}: {error:#}", plugin.name);
+                            let delay = retry;
+                            retry = Duration::from_secs(policy::next_sweep_retry(
+                                retry.as_secs(),
+                                INTERVAL.as_secs(),
+                            ));
+                            delay
+                        }
                         Ok(()) => {
+                            retry = FIRST_SWEEP_RETRY;
                             if let Ok(ledger) = log.lock()
                                 && let Ok(c) = ledger.checkpoint(None)
                             {
@@ -242,11 +245,12 @@ pub fn start<S: Source + Send + 'static>(
                                     serde_json::json!({"source":plugin.name,"collected":c})
                                 );
                             }
+                            INTERVAL
                         }
-                    }
+                    };
                     completed.notify_one();
                     tokio::select! {
-                        _=tokio::time::sleep(INTERVAL)=>(),
+                        _=tokio::time::sleep(delay)=>(),
                         _=reconcile.notified()=>(),
                     }
                 }
