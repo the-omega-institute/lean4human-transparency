@@ -1,6 +1,6 @@
 //! Lean4Human sends an ordered window of public problem IDs, never ledger leaves.
 use super::{
-    Collection, Sink, Source,
+    Collection, Sink, Source, SourceUpdate,
     lean4human::{problem_id, receipts},
     lean4human_policy as policy,
 };
@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
+use std::sync::Arc;
 use tokio::{
     sync::{Notify, watch},
     time::{Duration, Instant, sleep, timeout},
@@ -19,12 +20,8 @@ use tokio_tungstenite::{
 
 const PATH: &str = "/api/v1/problems/receipts/live";
 
-// verus-boundary 53c1bc3dc960f27d2559e1ee37e91741393e24dcd1cd552fd001f14911e5bcf1 Upgrade the configured HTTPS origin to WSS and bound the size and duration of transport reads.
-pub(super) async fn socket(
-    base: &reqwest::Url,
-    path: &str,
-    updates: &watch::Sender<Value>,
-) -> Result<()> {
+// verus-boundary 6d7d70213d02fecac7eff58f18c98dc5ec7c07cd2736a41ea23e1cebcee9c653 Upgrade the configured HTTPS origin to WSS and bound the size and duration of transport reads.
+pub(super) async fn socket(base: &reqwest::Url, path: &str, update: SourceUpdate) -> Result<()> {
     let mut url = base.join(path)?;
     ensure!(
         base.scheme() == "https" && url.origin() == base.origin(),
@@ -49,8 +46,9 @@ pub(super) async fn socket(
         match msg {
             Message::Text(text) => {
                 let value: Value = serde_json::from_str(&text)?;
-                first = false;
-                updates.send_replace(value);
+                if update(value) {
+                    first = false;
+                }
             }
             Message::Ping(_) => timeout(Duration::from_secs(5), ws.flush()).await??,
             Message::Pong(_) => (),
@@ -90,12 +88,12 @@ fn decode(value: Value) -> Result<Window> {
     Ok(frame)
 }
 
-// verus-boundary 4a152b0fb82f22d8922c96693e2982a866eb8693c604f38c0e064ea886b067f5 Reconnect the read-only subscription with a bounded Tokio backoff on transport failure.
-async fn receive(source: &dyn Source, updates: &watch::Sender<Value>) {
+// verus-boundary ea40d23bffc2f89f029b439912a081984b2295b4a8365534653a7b8c70e08041 Reconnect the read-only subscription with a bounded Tokio backoff on transport failure.
+async fn receive(source: &dyn Source, update: SourceUpdate) {
     let mut delay = 1;
     loop {
         let start = Instant::now();
-        if let Err(error) = source.subscribe(PATH, updates).await {
+        if let Err(error) = source.subscribe(PATH, update.clone()).await {
             eprintln!("receipt stream disconnected: {error:#}");
         }
         if start.elapsed() >= Duration::from_secs(60) {
@@ -106,11 +104,11 @@ async fn receive(source: &dyn Source, updates: &watch::Sender<Value>) {
     }
 }
 
-// verus-boundary ebce9435648ce548bac7f4def6dbd2d6a97679d18a0d60e5be438d5bbde2494c Apply missing to the watch window and acknowledge contiguous successful public detail reads.
+// verus-boundary e4f71f22d9d369ac7c140d151acbf6e14a9d7384559a553a2c2ca0e97584d8e0 Apply missing to the watch window and acknowledge contiguous successful public detail reads.
 async fn consume(
     source: &dyn Source,
     sink: Sink<'_>,
-    mut updates: watch::Receiver<Value>,
+    mut updates: watch::Receiver<Option<Arc<Window>>>,
     reconcile: &Notify,
     completed: &Notify,
 ) -> Result<()> {
@@ -118,13 +116,8 @@ async fn consume(
     let mut backoff = 1;
     loop {
         updates.changed().await?;
-        let value = updates.borrow_and_update().clone();
-        let frame = match decode(value) {
-            Ok(frame) => frame,
-            Err(error) => {
-                eprintln!("receipt stream unavailable: {error:#}");
-                continue;
-            }
+        let Some(frame) = updates.borrow_and_update().clone() else {
+            continue;
         };
         let count = frame.problem_ids.len();
         let remaining = cursor.as_ref().and_then(|(epoch, seen)| {
@@ -137,7 +130,7 @@ async fn consume(
                 "{}",
                 serde_json::json!({"subscribed":PATH,"epoch":frame.epoch,"sequence":frame.sequence,"reconcile":true})
             );
-            cursor = Some((frame.epoch, frame.sequence));
+            cursor = Some((frame.epoch.clone(), frame.sequence));
             reconcile.notify_one();
             continue;
         };
@@ -172,7 +165,7 @@ async fn consume(
     }
 }
 
-// verus-boundary 6bc1bf23f0bcb7954659cb592dedc07c269f15957c25b5ecde2c1d33149eacfb Drive the watch producer and consumer together for the lifetime of this plugin.
+// verus-boundary 2c91bcf958ecc6221b9de37d47228a19ed37e197a513a7942afe50121ed89969 Drive the watch producer and consumer together for the lifetime of this plugin.
 pub(super) fn follow<'a>(
     source: &'a dyn Source,
     sink: Sink<'a>,
@@ -180,9 +173,16 @@ pub(super) fn follow<'a>(
     completed: &'a Notify,
 ) -> Collection<'a> {
     Box::pin(async move {
-        let (tx, rx) = watch::channel(Value::Null);
+        let (tx, rx) = watch::channel(None);
+        let update = Arc::new(move |value| match decode(value) {
+            Ok(frame) => tx.send(Some(Arc::new(frame))).is_ok(),
+            Err(error) => {
+                eprintln!("receipt stream unavailable: {error:#}");
+                false
+            }
+        });
         tokio::select! {
-            _=receive(source,&tx)=>unreachable!(),
+            _=receive(source,update)=>unreachable!(),
             result=consume(source,sink,rx,reconcile,completed)=>result,
         }
     })

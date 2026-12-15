@@ -5,12 +5,12 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, mpsc, watch},
+    sync::{Notify, mpsc},
     time::timeout,
 };
 use transparency::{
     ledger::Ledger,
-    plugins::{self, Collection, PageFuture, Source},
+    plugins::{self, Collection, PageFuture, Source, SourceUpdate},
 };
 
 const EPOCH: &str = "43198c70-51fc-4a31-b348-7dbe2fe0ad4a";
@@ -27,7 +27,7 @@ fn detail(sha: &str) -> Value {
 
 struct Site {
     requests: mpsc::UnboundedSender<(String, tokio::sync::oneshot::Sender<Value>)>,
-    sockets: mpsc::UnboundedSender<watch::Sender<Value>>,
+    sockets: mpsc::UnboundedSender<SourceUpdate>,
     disconnect: Arc<Notify>,
 }
 
@@ -44,14 +44,10 @@ impl Source for Site {
         })
     }
 
-    fn subscribe<'a>(
-        &'a self,
-        path: &'static str,
-        updates: &'a watch::Sender<Value>,
-    ) -> Collection<'a> {
+    fn subscribe(&self, path: &'static str, update: SourceUpdate) -> Collection<'_> {
         Box::pin(async move {
             assert_eq!(path, "/api/v1/problems/receipts/live");
-            self.sockets.send(updates.clone()).unwrap();
+            assert!(self.sockets.send(update).is_ok());
             self.disconnect.notified().await;
             bail!("peer disconnected")
         })
@@ -59,7 +55,8 @@ impl Source for Site {
 }
 
 #[tokio::test]
-async fn live_detail_bypasses_busy_catalog_retries_and_deduplicates() -> Result<()> {
+async fn live_detail_bypasses_busy_catalog_and_retries_through_an_unavailable_frame() -> Result<()>
+{
     let dir = tempfile::tempdir()?;
     let log = Arc::new(Mutex::new(Ledger::open(dir.path())?));
     let completed = Arc::new(Notify::new());
@@ -80,34 +77,35 @@ async fn live_detail_bypasses_busy_catalog_retries_and_deduplicates() -> Result<
     );
     timeout(Duration::from_secs(8), async {
         let socket = live.recv().await.unwrap();
-        socket.send_replace(frame(0, &[]));
+        assert!(socket(frame(0, &[])));
         let (catalog, held) = http.recv().await.unwrap();
         assert!(catalog.starts_with("/api/v1/problems?"));
-        socket.send_replace(frame(1, &["L4H-42"]));
+        assert!(socket(frame(1, &["L4H-42"])));
         let (path, reply) = http.recv().await.unwrap();
         assert_eq!(path, "/api/v1/problems/L4H-42");
         reply.send(detail("a")).unwrap();
         completed.notified().await;
         assert_eq!(log.lock().unwrap().checkpoint(None).unwrap().size, 2);
-        socket.send_replace(frame(2, &["L4H-42", "L4H-42"]));
+        assert!(socket(frame(2, &["L4H-42", "L4H-42"])));
         let (path, reply) = http.recv().await.unwrap();
         assert_eq!(path, "/api/v1/problems/L4H-42");
+        assert!(!socket(json!({"type":"unavailable"})));
         reply.send(Value::Null).unwrap();
         let (path, reply) = http.recv().await.unwrap();
         assert_eq!(path, "/api/v1/problems/L4H-42");
         reply.send(detail("b")).unwrap();
         completed.notified().await;
         assert_eq!(log.lock().unwrap().checkpoint(None).unwrap().size, 4);
-        socket.send_replace(frame(2, &["L4H-42", "L4H-42"]));
+        assert!(socket(frame(2, &["L4H-42", "L4H-42"])));
         held.send(json!({"problems":[],"nextBefore":null})).unwrap();
         completed.notified().await;
-        socket.send_replace(frame(3, &["L4H-42", "L4H-42", "L4H-42"]));
+        assert!(socket(frame(3, &["L4H-42", "L4H-42", "L4H-42"])));
         let (_, reply) = http.recv().await.unwrap();
         reply.send(detail("b")).unwrap();
         completed.notified().await;
         assert_eq!(log.lock().unwrap().checkpoint(None).unwrap().size, 4);
         jobs.shutdown().await;
-        assert!(socket.is_closed());
+        assert!(!socket(frame(3, &["L4H-42", "L4H-42", "L4H-42"])));
     })
     .await?;
     Ok(())
@@ -152,13 +150,13 @@ async fn same_problem_refresh_waits_for_the_inflight_snapshot() -> Result<()> {
     );
     timeout(Duration::from_secs(4), async {
         let socket = live.recv().await.unwrap();
-        socket.send_replace(frame(0, &[]));
+        assert!(socket(frame(0, &[])));
         let (_, catalog) = http.recv().await.unwrap();
         catalog
             .send(json!({"problems":[{"problemId":"L4H-42","status":"proved"}],"nextBefore":null}))
             .unwrap();
         let (_, old) = http.recv().await.unwrap();
-        socket.send_replace(frame(1, &["L4H-42"]));
+        assert!(socket(frame(1, &["L4H-42"])));
         tokio::task::yield_now().await;
         assert!(http.try_recv().is_err());
         old.send(detail("a")).unwrap();
@@ -205,7 +203,7 @@ async fn reconnect_resumes_after_last_success_and_recovers_gaps() -> Result<()> 
     );
     timeout(Duration::from_secs(6), async {
         let socket = live.recv().await.unwrap();
-        socket.send_replace(frame(1, &["L4H-41"]));
+        assert!(socket(frame(1, &["L4H-41"])));
         let (path, reply) = http.recv().await.unwrap();
         assert!(path.starts_with("/api/v1/problems?"));
         reply
@@ -214,17 +212,17 @@ async fn reconnect_resumes_after_last_success_and_recovers_gaps() -> Result<()> 
         completed.notified().await;
         disconnect.notify_one();
         let second = live.recv().await.unwrap();
-        second.send_replace(frame(3, &["L4H-41", "L4H-42", "L4H-42"]));
+        assert!(second(frame(3, &["L4H-41", "L4H-42", "L4H-42"])));
         let (path, reply) = http.recv().await.unwrap();
         assert_eq!(path, "/api/v1/problems/L4H-42");
         reply.send(detail("a")).unwrap();
         completed.notified().await;
         // A path-like ID and an unavailable frame must not move the cursor.
         for bad in [frame(4, &["L4H-../private"]), json!({"type":"unavailable"})] {
-            second.send_replace(bad);
+            assert!(!second(bad));
             tokio::task::yield_now().await;
         }
-        second.send_replace(frame(4, &["L4H-42"]));
+        assert!(second(frame(4, &["L4H-42"])));
         let (path, reply) = http.recv().await.unwrap();
         assert_eq!(path, "/api/v1/problems/L4H-42");
         reply.send(detail("b")).unwrap();
@@ -232,7 +230,7 @@ async fn reconnect_resumes_after_last_success_and_recovers_gaps() -> Result<()> 
         let mut changed = frame(0, &[]);
         changed["epoch"] = json!("13198c70-51fc-4a31-b348-7dbe2fe0ad4a");
         for reset in [frame(133, &["L4H-42"; 128]), changed] {
-            second.send_replace(reset);
+            assert!(second(reset));
             let (path, reply) = http.recv().await.unwrap();
             assert!(path.starts_with("/api/v1/problems?"));
             reply

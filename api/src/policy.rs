@@ -109,6 +109,21 @@ pub fn complete(failed: usize) -> bool {
     failed == 0
 }
 
+#[cfg_attr(verus_keep_ghost,verus_spec(delay => ensures
+    delay as int == if 2 * (previous as int) <= ceiling as int {
+        2 * (previous as int)
+    } else {
+        ceiling as int
+    },
+))]
+pub fn next_sweep_retry(previous: u64, ceiling: u64) -> u64 {
+    if previous <= ceiling / 2 {
+        previous * 2
+    } else {
+        ceiling
+    }
+}
+
 #[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures ok == (code >= 200 && code < 300)))]
 pub fn source_status(code: u16) -> bool {
     code >= 200 && code < 300
