@@ -272,15 +272,11 @@ async fn rejects_existing_unversioned_invalid_or_escaping_assets() -> anyhow::Re
 }
 
 use std::collections::VecDeque;
-use transparency::plugins::{PLUGINS, PageFuture, Plugin, Source};
+use transparency::plugins::{PLUGINS, PageFuture, Plugin, Source, SourceUpdate};
 
 struct Pages(Mutex<VecDeque<serde_json::Value>>);
 impl Source for Pages {
-    fn subscribe<'a>(
-        &'a self,
-        _: &'static str,
-        _: &'a tokio::sync::watch::Sender<serde_json::Value>,
-    ) -> transparency::plugins::Collection<'a> {
+    fn subscribe(&self, _: &'static str, _: SourceUpdate) -> transparency::plugins::Collection<'_> {
         panic!("a one-shot scan only uses HTTP")
     }
     fn get(&self, path: String) -> PageFuture<'_> {
