@@ -4,8 +4,8 @@ import {ArrowLeft, ArrowRight, Check, CircleAlert, Copy, Download, FileCheck2,
   GitCompareArrows, Globe, History, Link2, ListTree, RefreshCw, Search, ShieldCheck,
   X, Fingerprint, FileJson, ChevronRight, Network} from 'lucide-react'
 import {leaf, verify, verifySnapshot, validCheckpoint, type Proof, type Checkpoint, type Snapshot, type Step} from './verify.ts'
-import {readEvent, recordRoute, safeLink, validPage, type Field, type Page} from './display.ts'
-import {advance, subscribe, validAnchor, type Anchor, type Frame} from './live.ts'
+import {readEvent, localTime, recordRoute, safeLink, validPage, type Field, type Page} from './display.ts'
+import {advance, subscribe, validAnchor, visiblePage, type Anchor, type Frame, type Listing} from './live.ts'
 import './style.css'
 
 declare global {
@@ -188,17 +188,23 @@ function Trail({steps}:{steps:Step[]}) {
   </div>
 }
 
+function LocalTime({value}:{value:string|Field}) {
+  const raw=typeof value==='string' ? value : value.value
+  const label=localTime(value)
+  return label ? <time dateTime={raw} title={raw}>{label}</time> : raw
+}
+
 function FieldRow({field,verified}:{field:Field,verified:boolean}) {
   const url=verified ? safeLink(field.href) : undefined
   const value=field.value
   return <div className="field">
     <dt>{t(field.label.zh,field.label.en)}</dt>
     <dd>{url ? <a href={url.href} title={url.href} target="_blank" rel="noopener noreferrer">
-      <bdi>{value}</bdi><small><Link2/>{url.host}</small>
+      <bdi><LocalTime value={field}/></bdi><small><Link2/>{url.host}</small>
     </a> : value.length>120 ? <details>
       <summary><span>{Array.from(value).slice(0,68).join('')}… {t('展开','Show more')}</span>
         <span>{t('收起','Show less')}</span></summary><bdi>{value}</bdi>
-    </details> : <bdi>{value}</bdi>}</dd>
+    </details> : <bdi><LocalTime value={field}/></bdi>}</dd>
   </div>
 }
 
@@ -209,7 +215,7 @@ function RecordInfo({entry,verified}:{entry:string,verified:boolean}) {
     {info && <h3>{info.title}</h3>}
     {info?.subtitle && <p>{info.subtitle}</p>}
     <dl>
-      {at && <div className="field"><dt>{t('收录时间','Recorded')}</dt><dd><time>{at}</time></dd></div>}
+      {at && <div className="field"><dt>{t('收录时间','Recorded')}</dt><dd><LocalTime value={at}/></dd></div>}
       {info?.fields.map((field,i)=><FieldRow key={i} field={field} verified={verified}/>)}
       {details && <div className="field"><dt>{t('事件类型','Event type')}</dt><dd><code>{details.type}</code></dd></div>}
       {id && <Datum name={t('事件 ID','Event ID')} value={id}/>}
@@ -264,7 +270,7 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
   const [text,edit] = useState('')
   const [q,search] = useState('')
   const [pages,setPages] = useState<number[]>([])
-  const [view,show] = useState<{at:Checkpoint,previous?:{at:Checkpoint,page:Page}}>({at:latest})
+  const [view,show] = useState<Listing>({at:latest})
   const cursor = pages.at(-1) ?? view.at.size
   const {data:page,pending,failed} = useRead<Page>('entries?limit=20&before='+cursor+'&q='+encodeURIComponent(q))
   const pinned = recordRoute(anchor)
@@ -272,12 +278,10 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
   // displayed rows and their proof size together while the next request runs.
   useEffect(()=>{
     if (!pages.length && !pinned && latest.size>cursor && (page || failed)) {
-      show({at:latest,previous:page?{at:view.at,page}:undefined})
+      show({at:latest,previous:page?{at:view.at,page}:view.previous})
     }
   },[pages,pinned,latest,cursor,page,failed,view])
-  const previous = !page && !failed ? view.previous : undefined
-  const data = page ?? previous?.page
-  const at = previous?.at ?? view.at
+  const {at,page:data,newCount}=visiblePage(view,page,pinned?.size)
   const index = pinned?.index ?? data?.entries[0]?.index
   const size = pinned?.size ?? at.size
   const selected = data?.entries.find(row=>row.index===index)
@@ -302,16 +306,19 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
           <button title={t('下一页','Next page')} disabled={!data?.nextBefore}
             onClick={()=>{if(data?.nextBefore)navigate([...pages,data.nextBefore],at)}}><ArrowRight/></button></div>
       </div>
+      <span className="announce" role="status">{newCount>0 &&
+        t(`列表新增 ${newCount} 条记录`,`${newCount} new ${newCount===1?'record':'records'} shown`)}</span>
+      {failed && data && !pinned && pending}
       {!data ? pending : !data.entries.length?<p>{q?t('无匹配记录','No matching records'):t('尚未收录事件','No entries yet')}</p>:
-        <div className="rows">{data.entries.map(row=>{
+        <div className="rows">{data.entries.map((row,i)=>{
           const event = readEvent(row.entry)
           const info=event.details?.presentation
           const title=info?.title || event.id || t('原始记录','Raw entry')
-          return <a className="record" aria-current={row.index===index} key={row.index}
+          return <a className={i<newCount?'record arrived':'record'} aria-current={row.index===index} key={row.index}
              href={'#record/'+row.index+'/'+at.size}>
             <code>#{row.index}</code>
             <span className="subject"><b title={title}>{title}</b>
-              <small>{info?.subtitle && <span title={info.subtitle}>{info.subtitle}</span>}<time>{event.at}</time></small></span>
+              <small>{info?.subtitle && <span title={info.subtitle}>{info.subtitle}</span>}<LocalTime value={event.at}/></small></span>
             <ChevronRight/>
           </a>
         })}</div>}
@@ -382,15 +389,23 @@ function Anchors({current,data,pending}:{current:Checkpoint,data?:Anchor|null,pe
   </section>
 }
 
+function CheckpointNumber({size,connected}:{size:number,connected:boolean}) {
+  const [initial]=useState(size)
+  return <div className="metric"><Fingerprint/><div>
+    <small>{t('检查点','Checkpoint')}{connected && <span className="live">{t('实时','Live')}</span>}</small>
+    <strong key={size} className={size>initial?'updated':undefined}>#{size}</strong>
+  </div></div>
+}
+
 function Online({anchor}:{anchor:string}) {
   const checkpoint=useRead<Checkpoint>('checkpoint')
   const receipt=useRead<Anchor|null>('anchors/latest')
   const [live,set]=useState<Partial<Frame>>({})
-  const [offline,disconnect]=useState(false)
+  const [connection,setConnection]=useState<'connecting'|'live'|'offline'>('connecting')
   useEffect(()=>subscribe(frame=>{
     set(last=>advance(last,frame))
-    disconnect(false)
-  },undefined,()=>disconnect(true)),[])
+    setConnection('live')
+  },undefined,()=>setConnection('offline')),[])
   useEffect(()=>{
     set(last=>advance(last,{checkpoint:checkpoint.data,anchor:receipt.data}))
   },[checkpoint.data,receipt.data])
@@ -398,7 +413,7 @@ function Online({anchor}:{anchor:string}) {
   if (!cp) return checkpoint.pending
   return <>
     <div className="summary">
-      <div className="metric"><Fingerprint/><div><small>{t('检查点','Checkpoint')}</small><strong>#{cp.size}</strong></div></div>
+      <CheckpointNumber size={cp.size} connected={connection==='live'}/>
       <div className="metric">
         <div><small>{t('树根','Merkle root')}</small><code title={cp.root}>{cut(cp.root,12)}</code></div>
         <CopyText value={cp.root} label={t('复制树根','Copy root')}/>
@@ -409,7 +424,7 @@ function Online({anchor}:{anchor:string}) {
         <button title={t('刷新','Refresh')} onClick={()=>{checkpoint.reload();receipt.reload()}}><RefreshCw/></button>
       </div>
     </div>
-    {offline && <small role="status">{t('实时连接已断开，正在重连…','Live updates disconnected. Reconnecting…')}</small>}
+    {connection==='offline' && <small role="status">{t('实时连接已断开，正在重连…','Live updates disconnected. Reconnecting…')}</small>}
     <Anchors current={cp} data={live.anchor} pending={receipt.pending}/>
     {anchor==='#compare' ? <HistoryView current={cp}/> : <Records latest={cp} anchor={anchor}/>}
   </>

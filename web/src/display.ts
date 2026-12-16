@@ -1,4 +1,4 @@
-export type Field = {label:{zh:string,en:string}, value:string, href?:string}
+export type Field = {key?:unknown, label:{zh:string,en:string}, value:string, href?:string}
 type Details = {
   type:string, relatedId?:string,
   presentation:{title:string,subtitle:string,fields:Field[]}
@@ -25,9 +25,29 @@ export function readEvent(entry:string):EventView {
   if (!object(value)) return {id:'',at:''}
   return {
     id: text(value.id) ? value.id : '',
-    at: text(value.recordedAt) ? value.recordedAt.replace('T',' ').replace(/(?:\.\d+)?Z$/,' UTC') : '',
+    at: text(value.recordedAt) ? value.recordedAt : '',
     details: supported(value.data) ? value.data : undefined
   }
+}
+
+const pad = (n:number) => String(n).padStart(2,'0')
+const timeFields = new Set(['publishedAt','pullRequestCreatedAt','acceptedSolution.pullRequestCreatedAt'])
+const instant = /^\d{4}-\d\d-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i
+
+export function localTime(input:string|Field):string|undefined {
+  if (!text(input) && (!text(input.key) || !timeFields.has(input.key))) return
+  const raw=text(input) ? input : input.value
+  const match=instant.exec(raw)
+  if (!match) return
+  const date=new Date(raw)
+  // Date can silently roll February 30 into March. Check the source day before conversion.
+  if (!Number.isFinite(date.getTime()) ||
+      (Number(match[1])>28 && new Date(raw.slice(0,10)).getUTCDate()!==Number(match[1]))) return
+  const offset=-date.getTimezoneOffset()
+  const minutes=Math.abs(offset)
+  const day=[String(date.getFullYear()).padStart(4,'0'),pad(date.getMonth()+1),pad(date.getDate())].join('-')
+  const time=[date.getHours(),date.getMinutes(),date.getSeconds()].map(pad).join(':')
+  return day+' '+time+' UTC'+(offset<0?'-':'+')+pad(Math.floor(minutes/60))+':'+pad(minutes%60)
 }
 
 export function safeLink(raw?:string):URL|undefined {
