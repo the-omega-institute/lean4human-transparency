@@ -1,11 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {advance, subscribe, type Frame} from './live.ts'
+import {advance, subscribe, visiblePage, type Frame} from './live.ts'
 
 const checkpoint={size:7,root:'a'.repeat(64)}
 const next={size:8,root:'b'.repeat(64)}
 const pending={...checkpoint,calendar:'https://example.org',status:'pending' as const}
 const upgraded={...pending,status:'upgraded' as const}
+
+test('only new matches from an automatic refresh animate, even across a burst',()=>{
+  const previous={at:checkpoint,page:{entries:[{index:6,entry:'old'}],nextBefore:null}}
+  const latest={size:11,root:'c'.repeat(64)}
+  const page={entries:[{index:10,entry:'new'},{index:7,entry:'new'},...previous.page.entries],nextBefore:null}
+  const view={at:latest,previous}
+  const initial=visiblePage({at:latest},page)
+  assert.equal(initial.newCount,0)
+  const refreshed=visiblePage(view,page)
+  assert.equal(refreshed.at,latest)
+  assert.equal(refreshed.page,page)
+  assert.equal(refreshed.newCount,2)
+  assert.equal(visiblePage(view,previous.page).newCount,0)
+  for (const result of [visiblePage(view,undefined),visiblePage(view,page,checkpoint.size)]) {
+    assert.equal(result.page,previous.page)
+    assert.equal(result.at,checkpoint)
+    assert.equal(result.newCount,0)
+  }
+})
 
 test('a checkpoint is immediately visible and the receipt can advance independently',()=>{
   const first=advance({},{checkpoint,anchor:null})
