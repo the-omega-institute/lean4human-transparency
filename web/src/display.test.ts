@@ -1,10 +1,75 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readEvent, localTime, safeLink, validPage, recordRoute} from './display.ts'
+import {readEvent, localTime, safeLink, validPage, recordRoute, eventPage, groupId, type Page} from './display.ts'
 
 const field = {label: {zh: '来源', en: 'Origin'}, value: '<b>archive</b>', href:'https://example.org/a?b=2'}
 const data = {schemaVersion:1, type:'archive', relatedId:'old', presentation:{title:'Event', subtitle:'source', fields:[field]}}
 const envelope = (value: unknown) => JSON.stringify({id:'plugin:1',recordedAt:'2026-12-01T10:00:00.000Z',data:value})
+
+const base = (index:number,id:string) => ({index,entry:JSON.stringify({id,data:{}})})
+const observed = (index:number,relatedId:string,value='A') => ({index,entry:JSON.stringify({
+  id:relatedId+':observed:'+index.toString(16).padStart(64,'0'),
+  data:{...data,relatedId,presentation:{...data.presentation,fields:[{...field,value}]}}
+})})
+
+test('one latest match per receipt, with every observation still reachable in history', async()=>{
+  const id='plugin:1'
+  const rows=[observed(5,id),observed(4,'plugin:10'),observed(3,id,'B'),observed(2,id),base(1,id)]
+  const read=async()=>({entries:rows,nextBefore:null})
+  const page=await eventPage(6,read,[])
+  assert.deepEqual(page.entries,[rows[0],rows[1]])
+  const history=await eventPage(6,read,[],id)
+  assert.deepEqual(history.entries,[rows[0],rows[2],rows[3],rows[4]])
+  const old=await eventPage(6,async()=>({entries:[rows[2]],nextBefore:null}),[])
+  assert.deepEqual(old.entries,[rows[2]])
+})
+
+test('older pages skip prior groups, cross duplicate-only pages and retain retry cursors',async()=>{
+  const calls:number[]=[]
+  const prior=['plugin:1']
+  const read=async(before:number):Promise<Page>=>{
+    calls.push(before)
+    if (before===4) return {entries:[observed(3,prior[0]),base(2,prior[0])],nextBefore:2}
+    if (before===2) return {entries:[base(1,'plugin:2')],nextBefore:1}
+    throw Error('unexpected read')
+  }
+  const page=await eventPage(4,read,prior)
+  assert.deepEqual(calls,[4,2])
+  assert.deepEqual(page,{entries:[base(1,'plugin:2')],nextBefore:1})
+  await assert.rejects(eventPage(4,async b=>b===4?read(b):Promise.reject(Error('offline')),prior),/offline/)
+  assert.deepEqual(prior,['plugin:1'])
+  assert.deepEqual(await eventPage(4,read,prior),page)
+})
+
+test('unknown versions, broken links and missing identifiers cannot hide a receipt',async()=>{
+  const id='plugin:1'
+  const unknown=JSON.parse(observed(5,id).entry)
+  unknown.data.schemaVersion=2
+  const long='plugin:'+'x'.repeat(248)
+  const entries=[observed(7,long),base(6,long),{index:5,entry:JSON.stringify(unknown)},
+    {index:4,entry:JSON.stringify({id:'foreign:other',data:{...data,relatedId:id}})},
+    {index:3,entry:'invalid'},{index:2,entry:'{}'},base(1,id)]
+  const page=await eventPage(6,async()=>({entries,nextBefore:null}),[])
+  assert.deepEqual(page.entries,entries)
+  assert.equal(groupId(readEvent(entries[2].entry)),unknown.id)
+})
+
+test('a full descending page costs one read and tracks only distinct arrivals',async t=>{
+  const entries=Array.from({length:20},(_,i)=>{
+    const id='plugin:'+Math.floor(i/3)
+    return i%3===2?base(99-i,id):observed(99-i,id,'x'.repeat(4096))
+  })
+  let calls=0
+  const read=async()=>{calls++;return {entries,nextBefore:80}}
+  const page=await eventPage(100,read,[])
+  assert.deepEqual(page.entries.map(r=>r.index),[99,96,93,90,87,84,81])
+  assert.equal(page.nextBefore,80)
+  assert.equal(calls,1)
+  const start=performance.now()
+  for(let i=0;i<100;i++) await eventPage(100,read,[])
+  t.diagnostic('100 pages of 20 rows, '+Buffer.byteLength(JSON.stringify(entries))+' bytes/page, '+
+    (performance.now()-start).toFixed(2)+' ms total for grouping without network or rendering')
+})
 
 test('a new source supplies its own bilingual field labels and text', () => {
   const parsed = readEvent(envelope(data))
