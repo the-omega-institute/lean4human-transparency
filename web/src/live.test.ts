@@ -19,7 +19,16 @@ test('a receipt and two new observations announce one row and pin the original b
   const view={at:{...next,size:10},previous}
   const page=await eventPage(10,async()=>({entries,nextBefore:null}),[])
   assert.equal(visiblePage(view,page).newCount,1)
-  assert.deepEqual(visiblePage(view,page,7),{...previous,newCount:0})
+  assert.deepEqual(visiblePage(view,page,7),{...previous,newCount:0,updatedCount:0})
+  const seen={at:next,page:{entries:[entries[2]],nextBefore:null}}
+  const update=visiblePage({...view,previous:seen},page)
+  assert.equal(update.newCount,0)
+  assert.equal(update.updatedCount,1)
+  const mixed=visiblePage({...view,previous:seen},{
+    entries:[...page.entries,{index:8,entry:JSON.stringify({id:'test:another'})}],nextBefore:null
+  })
+  assert.equal(mixed.newCount,1)
+  assert.equal(mixed.updatedCount,1)
 })
 
 test('only new matches from an automatic refresh animate, even across a burst',()=>{

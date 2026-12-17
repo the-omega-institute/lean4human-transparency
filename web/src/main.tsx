@@ -320,7 +320,7 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
       show({at:latest,previous:page?{at:view.at,page}:view.previous})
     }
   },[pages,pinned,latest,page,failed,view])
-  const {at,page:data,newCount}=visiblePage(view,page,pinned?.size)
+  const {at,page:data,newCount,updatedCount}=visiblePage(view,page,pinned?.size)
   const index = pinned?.index ?? data?.entries[0]?.index
   const size = pinned?.size ?? at.size
   const selected = data?.entries.find(row=>row.index===index)
@@ -347,8 +347,10 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
               before:data.nextBefore,groups:data.entries.map(row=>groupId(readEvent(row.entry)))
             }],at)}}><ArrowRight/></button></div>
       </div>
-      <span className="announce" role="status">{newCount>0 &&
-        t(`列表新增 ${newCount} 条记录`,`${newCount} new ${newCount===1?'record':'records'} shown`)}</span>
+      <span className="announce" role="status">
+        {newCount>0 && t(`列表新增 ${newCount} 条记录。`,`${newCount} new ${newCount===1?'record':'records'} shown. `)}
+        {updatedCount>0 && t(`列表更新 ${updatedCount} 条记录。`,`${updatedCount} ${updatedCount===1?'record':'records'} updated.`)}
+      </span>
       {failed && data && !pinned && pending}
       {!data ? pending : !data.entries.length?<p>{pages.length?t('已显示全部事件','All events shown'):
         q?t('无匹配记录','No matching records'):t('尚未收录事件','No entries yet')}</p>:
@@ -356,7 +358,7 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
           const event = readEvent(row.entry)
           const info=event.details?.presentation
           const title=info?.title || event.id || t('原始记录','Raw entry')
-          return <a className={i<newCount?'record arrived':'record'} aria-current={row.index===index} key={row.index}
+          return <a className={i<newCount+updatedCount?'record arrived':'record'} aria-current={row.index===index} key={row.index}
              href={'#record/'+row.index+'/'+at.size}>
             <code>#{row.index}</code>
             <span className="subject"><b title={title}>{title}</b>

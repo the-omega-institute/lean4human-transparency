@@ -1,5 +1,5 @@
 import {validCheckpoint, type Checkpoint} from './verify.ts'
-import type {Page} from './display.ts'
+import {groupId,readEvent,type Page} from './display.ts'
 
 export type Anchor = Checkpoint & {calendar:string,status:'pending'|'upgraded'}
 export type Frame = {checkpoint:Checkpoint,anchor:Anchor|null}
@@ -8,10 +8,17 @@ export type Listing = {at:Checkpoint,previous?:{at:Checkpoint,page:Page}}
 // A reader can pin a row while its replacement page is still in flight.
 export function visiblePage(view:Listing,page?:Page,pinnedSize?:number) {
   const previous=view.previous
-  if (previous && (!page || pinnedSize===previous.at.size)) return {...previous,newCount:0}
-  // validPage guarantees descending indices below the requested checkpoint.
-  const newCount=previous && page ? page.entries.filter(row=>row.index>=previous.at.size).length : 0
-  return {at:view.at,page,newCount}
+  if (previous && (!page || pinnedSize===previous.at.size)) return {...previous,newCount:0,updatedCount:0}
+  let newCount=0,updatedCount=0
+  if (previous && page) {
+    const shown=new Set(previous.page.entries.map(row=>groupId(readEvent(row.entry))).filter(Boolean))
+    for (const row of page.entries) {
+      if (row.index<previous.at.size) break
+      if (shown.has(groupId(readEvent(row.entry)))) updatedCount++
+      else newCount++
+    }
+  }
+  return {at:view.at,page,newCount,updatedCount}
 }
 
 export function validAnchor(value:unknown):value is Anchor {
