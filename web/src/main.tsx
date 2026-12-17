@@ -4,7 +4,8 @@ import {ArrowLeft, ArrowRight, Check, CircleAlert, Copy, Download, FileCheck2,
   GitCompareArrows, Globe, History, Link2, ListTree, RefreshCw, Search, ShieldCheck,
   X, Fingerprint, FileJson, ChevronRight, Network} from 'lucide-react'
 import {leaf, verify, verifySnapshot, validCheckpoint, type Proof, type Checkpoint, type Snapshot, type Step} from './verify.ts'
-import {eventPage, groupId, readEvent, localTime, recordRoute, safeLink, validPage, type Field, type Page} from './display.ts'
+import {displayFields, eventPage, groupId, historyQuery, readEvent, localTime, recordRoute,
+  safeLink, validPage, type Field, type Page} from './display.ts'
 import {advance, subscribe, validAnchor, visiblePage, type Anchor, type Frame, type Listing} from './live.ts'
 import './style.css'
 
@@ -220,7 +221,7 @@ function useEvents(size:number,q:string,pages:PageCursor[],history?:string) {
 
 function Versions({group,size,index}:{group:string,size:number,index:number}) {
   const [pages,setPages]=useState<PageCursor[]>([])
-  const {data,pending}=useEvents(size,JSON.stringify(group),pages,group)
+  const {data,pending}=useEvents(size,historyQuery(group),pages,group)
   if (!data) return pending
   const next=data.nextBefore
   return <div className="versions">
@@ -228,7 +229,9 @@ function Versions({group,size,index}:{group:string,size:number,index:number}) {
       const event=readEvent(row.entry)
       return <a key={row.index} href={'#record/'+row.index+'/'+size} aria-current={index===row.index}>
         <code>#{row.index}</code>
-        {event.id===group?t('原始记录','Original'):t('观察','Observation')}
+        {event.details?.relatedId?t('观察','Observation'):t('原始记录','Original')}
+        {event.pr && <span>PR #{event.pr}</span>}
+        {event.commit && <code title={event.commit}>{event.commit.slice(0,8)}</code>}
         <LocalTime value={event.at}/>
       </a>
     })}
@@ -246,14 +249,14 @@ function RecordInfo({entry,verified,index,size}:{entry:string,verified:boolean,i
   const info=details?.presentation
   return <article className="info">
     {info && <h3>{info.title}</h3>}
-    {info?.subtitle && <p>{info.subtitle}</p>}
+    {info?.subtitle && !event.commit && <p>{info.subtitle}</p>}
     {group!==id && <details className="history" onToggle={e=>expand(e.currentTarget.open)}>
-      <summary>{t('记录历史','Record history')}</summary>
+      <summary>{event.commit?t('本题提交与历史','Submissions and history'):t('记录历史','Record history')}</summary>
       {expanded && <Versions group={group} index={index} size={size}/>}
     </details>}
     <dl>
       {at && <div className="field"><dt>{t('收录时间','Recorded')}</dt><dd><LocalTime value={at}/></dd></div>}
-      {info?.fields.map((field,i)=><FieldRow key={i} field={field} verified={verified}/>)}
+      {info && displayFields(info.fields).map((field,i)=><FieldRow key={i} field={field} verified={verified}/>)}
       {details && <div className="field"><dt>{t('事件类型','Event type')}</dt><dd><code>{details.type}</code></dd></div>}
       {id && <Datum name={t('事件 ID','Event ID')} value={id}/>}
       {details?.relatedId && <Datum name={t('关联事件 ID','Related event ID')} value={details.relatedId}/>}
