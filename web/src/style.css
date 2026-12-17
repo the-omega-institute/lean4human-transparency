@@ -88,7 +88,7 @@ main {padding-bottom:48px}
 .subject time {flex:none}
 .history {margin:12px 0;color:var(--accent)}
 .history summary {cursor:pointer;width:fit-content;padding:5px 0}
-.versions a {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:8px 6px;font-size:13px}
+.versions a {display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;padding:8px 6px;font-size:13px;overflow-wrap:anywhere}
 .versions time {color:var(--quiet);margin-left:auto}
 .versions a[aria-current=true] {background:var(--wash);font-weight:600}
 .versions a:hover {text-decoration:underline}
