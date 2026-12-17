@@ -1,11 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {advance, subscribe, visiblePage, type Frame} from './live.ts'
+import {eventPage} from './display.ts'
 
 const checkpoint={size:7,root:'a'.repeat(64)}
 const next={size:8,root:'b'.repeat(64)}
 const pending={...checkpoint,calendar:'https://example.org',status:'pending' as const}
 const upgraded={...pending,status:'upgraded' as const}
+
+test('a receipt and two new observations announce one row and pin the original bytes',async()=>{
+  const id='test:receipt'
+  const data={schemaVersion:1,type:'observed',relatedId:id,presentation:{title:'T',subtitle:'',fields:[]}}
+  const entries=[9,8].map(index=>({index,entry:JSON.stringify({
+    id:id+':observed:'+String(index).repeat(64),data
+  })}))
+  entries.push({index:7,entry:JSON.stringify({id})})
+  const previous={at:checkpoint,page:{entries:[{index:6,entry:'original'}],nextBefore:null}}
+  const view={at:{...next,size:10},previous}
+  const page=await eventPage(10,async()=>({entries,nextBefore:null}),[])
+  assert.equal(visiblePage(view,page).newCount,1)
+  assert.deepEqual(visiblePage(view,page,7),{...previous,newCount:0})
+})
 
 test('only new matches from an automatic refresh animate, even across a burst',()=>{
   const previous={at:checkpoint,page:{entries:[{index:6,entry:'old'}],nextBefore:null}}
