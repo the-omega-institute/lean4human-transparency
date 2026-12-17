@@ -86,6 +86,12 @@ main {padding-bottom:48px}
 .subject small {display:flex;gap:0 12px;margin-top:4px;font-size:12px;overflow-wrap:anywhere}
 .subject small span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--accent)}
 .subject time {flex:none}
+.history {margin:12px 0;color:var(--accent)}
+.history summary {cursor:pointer;width:fit-content;padding:5px 0}
+.versions a {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:8px 6px;font-size:13px}
+.versions time {color:var(--quiet);margin-left:auto}
+.versions a[aria-current=true] {background:var(--wash);font-weight:600}
+.versions a:hover {text-decoration:underline}
 .info {overflow-wrap:anywhere}
 .info h3 {margin:20px 0 6px;font-size:21px;font-weight:620;line-height:1.35}
 .info p {margin:0 0 14px;color:var(--quiet)}

@@ -30,6 +30,33 @@ export function readEvent(entry:string):EventView {
   }
 }
 
+// Only fold Sink::observe links that we can retrieve through the 256-unit search field.
+export function groupId({id,details}:EventView):string {
+  const related=details?.relatedId
+  if (related?.trim() && JSON.stringify(related).length<=256 &&
+      /^:observed:[0-9a-f]{64}$/.test(id.slice(related.length)) && id.startsWith(related)) return related
+  return id
+}
+
+export async function eventPage(before:number,read:(cursor:number)=>Promise<Page>,
+                                previous:Iterable<string>,history?:string):Promise<Page> {
+  const seen=new Set(previous)
+  for (;;) {
+    const page=await read(before)
+    const entries=page.entries.filter(row=>{
+      const id=groupId(readEvent(row.entry))
+      if (history!==undefined) return id===history
+      if (!id) return true
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
+    // Keep the server's raw cursor even when the last row was folded away.
+    if (entries.length || page.nextBefore===null) return {entries,nextBefore:page.nextBefore}
+    before=page.nextBefore
+  }
+}
+
 const pad = (n:number) => String(n).padStart(2,'0')
 const timeFields = new Set(['publishedAt','pullRequestCreatedAt','acceptedSolution.pullRequestCreatedAt'])
 const instant = /^\d{4}-\d\d-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i

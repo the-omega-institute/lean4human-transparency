@@ -1,10 +1,10 @@
-import {useState, useEffect, type ReactNode} from 'react'
+import {useState, useEffect, useCallback, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowLeft, ArrowRight, Check, CircleAlert, Copy, Download, FileCheck2,
   GitCompareArrows, Globe, History, Link2, ListTree, RefreshCw, Search, ShieldCheck,
   X, Fingerprint, FileJson, ChevronRight, Network} from 'lucide-react'
 import {leaf, verify, verifySnapshot, validCheckpoint, type Proof, type Checkpoint, type Snapshot, type Step} from './verify.ts'
-import {readEvent, localTime, recordRoute, safeLink, validPage, type Field, type Page} from './display.ts'
+import {eventPage, groupId, readEvent, localTime, recordRoute, safeLink, validPage, type Field, type Page} from './display.ts'
 import {advance, subscribe, validAnchor, visiblePage, type Anchor, type Frame, type Listing} from './live.ts'
 import './style.css'
 
@@ -37,18 +37,18 @@ async function request<T>(path:string,signal?:AbortSignal):Promise<T> {
   return data
 }
 
-function useRead<T>(path:string|null) {
+function useRead<T>(path:string|null,read=request<T>) {
   const [loaded,set] = useState<{path:string, data?:T, error?:boolean}>()
   const [revision,retry] = useState(0)
   useEffect(()=>{
     if (!path) return
     const ctrl = new AbortController()
     set({path})
-    request<T>(path,ctrl.signal).then(data=>{if(!ctrl.signal.aborted)set({path,data})}).catch(()=>{
+    read(path,ctrl.signal).then(data=>{if(!ctrl.signal.aborted)set({path,data})}).catch(()=>{
       if (!ctrl.signal.aborted) set({path,error:true})
     })
     return ()=>ctrl.abort()
-  },[path,revision])
+  },[path,revision,read])
   const data = path === loaded?.path ? loaded.data : undefined
   const failed = path === loaded?.path && loaded.error
   const pending = failed
@@ -208,12 +208,49 @@ function FieldRow({field,verified}:{field:Field,verified:boolean}) {
   </div>
 }
 
-function RecordInfo({entry,verified}:{entry:string,verified:boolean}) {
-  const {details,id,at}=readEvent(entry)
+type PageCursor={before:number,groups:string[]}
+
+function useEvents(size:number,q:string,pages:PageCursor[],history?:string) {
+  const before=pages.at(-1)?.before ?? size
+  const read=useCallback((_:string,signal?:AbortSignal)=>eventPage(before,cursor=>
+    request<Page>('entries?limit=20&before='+cursor+'&q='+encodeURIComponent(q),signal),
+    pages.flatMap(page=>page.groups),history),[before,q,pages,history])
+  return useRead<Page>(before+'/'+q,read)
+}
+
+function Versions({group,size,index}:{group:string,size:number,index:number}) {
+  const [pages,setPages]=useState<PageCursor[]>([])
+  const {data,pending}=useEvents(size,JSON.stringify(group),pages,group)
+  if (!data) return pending
+  const next=data.nextBefore
+  return <div className="versions">
+    {data.entries.map(row=>{
+      const event=readEvent(row.entry)
+      return <a key={row.index} href={'#record/'+row.index+'/'+size} aria-current={index===row.index}>
+        <code>#{row.index}</code>
+        {event.id===group?t('原始记录','Original'):t('观察','Observation')}
+        <LocalTime value={event.at}/>
+      </a>
+    })}
+    {!data.entries.length && <span>{t('未找到记录','No records found')}</span>}
+    {!!pages.length && <button onClick={()=>setPages(pages.slice(0,-1))}><ArrowLeft/>{t('较新','Newer')}</button>}
+    {next!==null && <button onClick={()=>setPages([...pages,{before:next,groups:[]}])}>{t('较早','Older')}<ArrowRight/></button>}
+  </div>
+}
+
+function RecordInfo({entry,verified,index,size}:{entry:string,verified:boolean,index:number,size:number}) {
+  const event=readEvent(entry)
+  const {details,id,at}=event
+  const group=groupId(event)
+  const [expanded,expand]=useState(false)
   const info=details?.presentation
   return <article className="info">
     {info && <h3>{info.title}</h3>}
     {info?.subtitle && <p>{info.subtitle}</p>}
+    {group!==id && <details className="history" onToggle={e=>expand(e.currentTarget.open)}>
+      <summary>{t('记录历史','Record history')}</summary>
+      {expanded && <Versions group={group} index={index} size={size}/>}
+    </details>}
     <dl>
       {at && <div className="field"><dt>{t('收录时间','Recorded')}</dt><dd><LocalTime value={at}/></dd></div>}
       {info?.fields.map((field,i)=><FieldRow key={i} field={field} verified={verified}/>)}
@@ -258,7 +295,7 @@ function Detail({index,size,current,expected,close}:{index:number,size:number,cu
         <button aria-pressed={tab==='path'} onClick={()=>show('path')}><Network/>{t('包含证明','Inclusion')}</button>
         <button aria-pressed={tab==='raw'} onClick={()=>show('raw')}><FileJson/>{t('原文','Raw JSON')}</button>
       </div><code>#{size}</code></div>
-      {tab==='details' && <RecordInfo entry={entry} verified={valid===true}/>}
+      {tab==='details' && <RecordInfo entry={entry} verified={valid===true} index={index} size={size}/>}
       {tab==='raw' && <><pre>{entry}</pre><DownloadFile name={'entry-'+index+'.json'} value={entry}>{t('下载原文','Download original')}</DownloadFile></>}
       {tab==='path' && valid && steps && data && <><Trail steps={steps}/>
         <dl><Datum name={t('检查点树根','Checkpoint root')} value={data.checkpoint.root}/></dl></>}
@@ -269,23 +306,22 @@ function Detail({index,size,current,expected,close}:{index:number,size:number,cu
 function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
   const [text,edit] = useState('')
   const [q,search] = useState('')
-  const [pages,setPages] = useState<number[]>([])
+  const [pages,setPages] = useState<PageCursor[]>([])
   const [view,show] = useState<Listing>({at:latest})
-  const cursor = pages.at(-1) ?? view.at.size
-  const {data:page,pending,failed} = useRead<Page>('entries?limit=20&before='+cursor+'&q='+encodeURIComponent(q))
+  const {data:page,pending,failed} = useEvents(view.at.size,q,pages)
   const pinned = recordRoute(anchor)
   // Finish the current page before jumping to the newest checkpoint. Keep the
   // displayed rows and their proof size together while the next request runs.
   useEffect(()=>{
-    if (!pages.length && !pinned && latest.size>cursor && (page || failed)) {
+    if (!pages.length && !pinned && latest.size>view.at.size && (page || failed)) {
       show({at:latest,previous:page?{at:view.at,page}:view.previous})
     }
-  },[pages,pinned,latest,cursor,page,failed,view])
+  },[pages,pinned,latest,page,failed,view])
   const {at,page:data,newCount}=visiblePage(view,page,pinned?.size)
   const index = pinned?.index ?? data?.entries[0]?.index
   const size = pinned?.size ?? at.size
   const selected = data?.entries.find(row=>row.index===index)
-  const navigate = (stack:number[],checkpoint:Checkpoint) => {
+  const navigate = (stack:PageCursor[],checkpoint:Checkpoint) => {
     show({at:checkpoint})
     setPages(stack)
     location.hash='records'
@@ -304,12 +340,15 @@ function Records({latest,anchor}:{latest:Checkpoint,anchor:string}) {
           onClick={()=>navigate(pages.slice(0,-1),pages.length===1?latest:at)}><ArrowLeft/></button>
           {pages.length+1}
           <button title={t('下一页','Next page')} disabled={!data?.nextBefore}
-            onClick={()=>{if(data?.nextBefore)navigate([...pages,data.nextBefore],at)}}><ArrowRight/></button></div>
+            onClick={()=>{if(data?.nextBefore)navigate([...pages,{
+              before:data.nextBefore,groups:data.entries.map(row=>groupId(readEvent(row.entry)))
+            }],at)}}><ArrowRight/></button></div>
       </div>
       <span className="announce" role="status">{newCount>0 &&
         t(`列表新增 ${newCount} 条记录`,`${newCount} new ${newCount===1?'record':'records'} shown`)}</span>
       {failed && data && !pinned && pending}
-      {!data ? pending : !data.entries.length?<p>{q?t('无匹配记录','No matching records'):t('尚未收录事件','No entries yet')}</p>:
+      {!data ? pending : !data.entries.length?<p>{pages.length?t('已显示全部事件','All events shown'):
+        q?t('无匹配记录','No matching records'):t('尚未收录事件','No entries yet')}</p>:
         <div className="rows">{data.entries.map((row,i)=>{
           const event = readEvent(row.entry)
           const info=event.details?.presentation
