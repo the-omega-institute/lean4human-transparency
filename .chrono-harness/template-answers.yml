@@ -1,4 +1,4 @@
-_commit: 8877cd0abd3eb5ce58bf7ab7382f26f8e68cb176
+_commit: v0.2.5
 _src_path: gh:chrono-harness/chrono-harness-copier
 check_landed_dependencies: false
 dependabot_auto_merge: false
@@ -36,7 +36,7 @@ release_plan: {}
 repository: "the-omega-institute/lean4human-transparency"
 required_check: check
 roadmap_actions_lock: false
+rust_contracts: false
 strict_host_adapters: {}
 tool_install_channels: pinned
-tool_versions:
-    chrono-judge-registration: v0.1.43
+tool_versions: {}
