@@ -32,6 +32,45 @@ pub fn size_ok(size: u64, canonical: bool) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
+    ok == (limit >= 1 && limit <= 20 && before >= 1 && before <= 9007199254740991),
+))]
+pub fn page(limit: u64, before: u64) -> bool {
+    limit >= 1 && limit <= 20 && size_ok(before, true)
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
+    ok == (sha256 && digest_matches && accepted && upgraded == has_bitcoin),
+))]
+pub fn bound(
+    sha256: bool,
+    digest_matches: bool,
+    accepted: bool,
+    upgraded: bool,
+    has_bitcoin: bool,
+) -> bool {
+    sha256 && digest_matches && accepted && upgraded == has_bitcoin
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
+    ok == (height <= 9007199254740991),
+))]
+pub fn height_ok(height: u64) -> bool {
+    height <= 9007199254740991
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(next => ensures
+    0 <= current < 9007199254740991 ==> next.is_some() && next.unwrap() as int == current as int + 1,
+    current < 0 || current >= 9007199254740991 ==> next.is_none(),
+))]
+pub fn next_version(current: i64) -> Option<i64> {
+    if current >= 0 && current < 9007199254740991 {
+        Some(current + 1)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost,verus_spec(ok => ensures
     ok == (used <= 10000 && chunk <= 10000 - used),
 ))]
 pub fn fits(used: usize, chunk: usize) -> bool {

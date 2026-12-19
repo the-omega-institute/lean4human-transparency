@@ -54,7 +54,7 @@ fn offline(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-// verus-boundary 5c3304c92a6e21a115514335b99b563bb017f03fb90af902058cf1c9a0f79119 Bind Axum and drive independent collector jobs and OTS using anchor_due.
+// verus-boundary 9cbc9090aa3444098c08b12af48c59fff90d70f1510bc9a6a11def7aae722bbb Bind Axum and drive independent collector jobs and OTS using anchor_due.
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -72,7 +72,7 @@ async fn main() -> Result<()> {
     let live = server::live(log.subscribe(), feed.subscribe());
     let log = Arc::new(Mutex::new(log));
     let app = server::router(log.clone(), "web/dist".into())
-        .merge(transparency::anchor::router(dir))
+        .merge(transparency::anchor::router(&feed))
         .merge(live);
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
