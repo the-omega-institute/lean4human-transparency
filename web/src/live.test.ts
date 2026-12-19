@@ -1,12 +1,57 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {advance, subscribe, visiblePage, type Frame} from './live.ts'
+import {advance, coverage, subscribe, validHistory, visiblePage, type Frame} from './live.ts'
 import {eventPage} from './display.ts'
 
 const checkpoint={size:7,root:'a'.repeat(64)}
 const next={size:8,root:'b'.repeat(64)}
 const pending={...checkpoint,calendar:'https://example.org',status:'pending' as const}
 const upgraded={...pending,status:'upgraded' as const}
+const best={...upgraded,bitcoinHeights:[980777,980778]}
+const newest={...pending,...next,bitcoinHeights:[]}
+
+test('coverage partitions the log by cumulative prefixes, not the number of receipts',()=>{
+  const cp={...next,size:10}
+  assert.deepEqual(coverage(cp,newest,best),{covered:7,waiting:1,unsent:2})
+  assert.deepEqual(coverage(cp,null,null),{covered:0,waiting:0,unsent:10})
+  assert.deepEqual(coverage(cp,newest,null),{covered:0,waiting:8,unsent:2})
+  assert.deepEqual(coverage(checkpoint,best,best),{covered:7,waiting:0,unsent:0})
+  assert.equal(coverage(next,{...newest,root:checkpoint.root},best),null)
+  assert.equal(coverage(checkpoint,newest,best),null)
+  assert.equal(coverage(cp,null,best),null)
+  assert.equal(coverage(cp,best,null),null)
+  assert.equal(coverage(cp,pending,best),null)
+  assert.equal(coverage(cp,best,{...best,root:next.root}),null)
+})
+
+test('the newest Bitcoin path may be outside the displayed page',()=>{
+  const empty={anchors:[],latestBitcoin:null,nextBefore:null}
+  const first={anchors:[newest],latestBitcoin:best,nextBefore:8}
+  const older={anchors:[best],latestBitcoin:best,nextBefore:null}
+  assert.ok(validHistory(empty))
+  assert.ok(validHistory(first))
+  assert.ok(validHistory(older,8))
+  assert.ok(validHistory({...older,anchors:[{...newest,size:5}]},7))
+  assert.equal(validHistory(older,7),false)
+  for (const bad of [null,{}, {...first,nextBefore:null},{...first,nextBefore:7},
+    {...first,anchors:[]},{...older,latestBitcoin:null},{...older,latestBitcoin:newest},
+    {...older,anchors:[best,newest]},{...older,anchors:[best,best]},
+    {...older,anchors:[{...best,root:next.root}]},{...older,anchors:[{...best,bitcoinHeights:[]}]},
+    {...older,anchors:[{...best,bitcoinHeights:['980777']}]},{...older,anchors:[{...best,bitcoinHeights:[-1]}]},
+    {...first,anchors:[{...newest,bitcoinHeights:[1]}]}]) assert.ok(!validHistory(bad))
+})
+
+test('older proof upgrades change history even when the newest receipt stays pending',()=>{
+  const latest={...pending,...next,historyVersion:2}
+  const first={checkpoint:next,anchor:latest}
+  const changed=advance(first,{anchor:{...latest,historyVersion:3}})
+  assert.equal(changed.anchor?.historyVersion,3)
+  assert.equal(advance(changed,first),changed)
+  assert.equal(advance(changed,{anchor:{...latest,root:checkpoint.root,historyVersion:4}}),changed)
+  const complete=advance(changed,{anchor:{...latest,status:'upgraded',historyVersion:4}})
+  assert.equal(complete.anchor?.status,'upgraded')
+  assert.equal(advance(complete,{anchor:{...latest,historyVersion:5}}),complete)
+})
 
 test('a receipt and two new observations announce one row and pin the original bytes',async()=>{
   const id='test:receipt'

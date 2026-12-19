@@ -1,12 +1,13 @@
 import {useState, useEffect, useCallback, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowLeft, ArrowRight, Check, CircleAlert, Copy, Download, FileCheck2,
+import {ArrowLeft, ArrowRight, Bitcoin, Check, CircleAlert, Copy, Download, ExternalLink, FileCheck2,
   GitCompareArrows, Globe, History, Link2, ListTree, RefreshCw, Search, ShieldCheck,
   X, Fingerprint, FileJson, ChevronRight, Network} from 'lucide-react'
 import {leaf, verify, verifySnapshot, validCheckpoint, type Proof, type Checkpoint, type Snapshot, type Step} from './verify.ts'
 import {displayFields, eventPage, groupId, historyQuery, readEvent, localTime, recordRoute,
   safeLink, validPage, type Field, type Page} from './display.ts'
-import {advance, subscribe, validAnchor, visiblePage, type Anchor, type Frame, type Listing} from './live.ts'
+import {advance, coverage, subscribe, validAnchor, validHistory, visiblePage,
+  type Anchor, type Frame, type HistoryPage, type Listing, type Receipt} from './live.ts'
 import './style.css'
 
 declare global {
@@ -416,19 +417,108 @@ function Local() {
   </section>
 }
 
-function Anchors({current,data,pending}:{current:Checkpoint,data?:Anchor|null,pending:ReactNode}) {
+function Files({size,latest=false}:{size:number,latest?:boolean}) {
+  return <div className="actions">
+    {latest && <small>{t('最新回执 ','Latest receipt ')}#{size}</small>}
+    {['txt','ots'].map(ext=>{
+      const filename='root-'+size+'.txt'+(ext==='ots'?'.ots':'')
+      return <a key={ext} href={'/v1/anchors/'+size+'.'+ext} title={filename} download={filename}
+        aria-label={t('下载 ','Download ')+filename}><Download/>{ext==='txt'?t('树根','Root'):'.ots'}</a>
+    })}
+  </div>
+}
+
+function Blocks({row}:{row:Receipt}) {
+  return <div className="blocks">{row.bitcoinHeights.map(height=>
+    <a key={height} href={'https://mempool.space/block/'+height} target="_blank" rel="noreferrer">
+      {t('区块 ','Block ')}{height}<ExternalLink/>
+    </a>)}</div>
+}
+
+function Receipts({page}:{page:HistoryPage}) {
+  return <ol className="receipts">
+    {page.anchors.map(row=><li key={row.size} className={row.status}>
+      <div><b>{t('前 '+row.size+' 条','First '+row.size+' entries')}</b>
+        <small>#0 – #{row.size-1}</small></div>
+      <div>{row.status==='pending'?<span>{t('日历已收件','Calendar received')}</span>:<Blocks row={row}/>}
+        <small>{row.status==='pending'?t('此回执等待路径','Awaiting path for this receipt'):
+          t('已有 Bitcoin 路径','Bitcoin path available')}</small></div>
+      <div className="receiptTime"><small>{t('末条收录时间','Last entry recorded')}</small>
+        {row.recordedAt?<LocalTime value={row.recordedAt}/>:t('未知','Unknown')}</div>
+      <div className="actions"><code title={row.root}>{cut(row.root,7)}</code>
+        <CopyText value={row.root} label={t('复制树根','Copy root')+' '+row.size}/></div>
+      <Files size={row.size}/>
+    </li>)}
+  </ol>
+}
+
+function Anchors({current,data,pending,expanded}:{current:Checkpoint,data?:Anchor|null,pending:ReactNode,expanded:boolean}) {
+  const [pages,navigate]=useState<number[]>([])
+  const before=expanded?pages.at(-1):undefined
+  const [attempt,retry]=useState(0)
+  const [result,setResult]=useState<{page:HistoryPage,latest:Anchor,before?:number,expanded:boolean}>()
+  const [failed,fail]=useState(false)
+  useEffect(()=>{
+    if (!expanded) navigate([])
+  },[expanded])
+  useEffect(()=>{
+    if (!data) return
+    const ctrl=new AbortController()
+    fail(false)
+    const path='anchors?limit='+(expanded?20:1)+(before?'&before='+before:'')
+    request<unknown>(path,ctrl.signal).then(page=>{
+      if (ctrl.signal.aborted) return
+      if (!validHistory(page,before)) throw Error('Invalid history')
+      const first=page.anchors[0]
+      if (!before && (!first || first.size!==data.size || first.root!==data.root || first.status!==data.status)) {
+        throw Error('Mismatched receipt')
+      }
+      setResult({page,latest:data,before,expanded})
+    }).catch(()=>{if (!ctrl.signal.aborted) fail(true)})
+    return ()=>ctrl.abort()
+  },[before,data,attempt,expanded])
+  const page=result?.before===before && result?.expanded===expanded?result.page:undefined
+  const best=result?.page.latestBitcoin ?? null
+  const counts=result && coverage(current,result.latest,best)
+  const next=page?.nextBefore
+  const stale=result && result.latest!==data
   return <section className="timestamp">
-    <strong>OpenTimestamps</strong>
-    {data===undefined ? pending : data===null ? <span>{t('暂无时间戳','No timestamp yet')}</span> : <>
-      <code title={data.root}>#{data.size} · {cut(data.root)}</code>
-      <span>{data.status==='pending'?t('日历已收件，Bitcoin 尚未确认','Calendar receipt available · Bitcoin unconfirmed'):
-        t('已取得 Bitcoin 证明，需独立核验','Bitcoin proof available · verify independently')}</span>
-      {(data.size>current.size || (data.size===current.size && data.root!==current.root)) &&
-        <span className="error">{t('与当前检查点不匹配','Checkpoint mismatch')}</span>}
-      <div className="actions">
-        <a href={'/v1/anchors/'+data.size+'.txt'} download={'root-'+data.size+'.txt'}><Download/>{t('树根','Root')}.txt</a>
-        <a href={'/v1/anchors/'+data.size+'.ots'} download={'root-'+data.size+'.txt.ots'}><Download/>.ots</a>
+    <div className="stampHead">
+      <strong><Bitcoin/>OpenTimestamps</strong>
+      {data===undefined ? pending : data===null ? <span>{t('暂无回执','No receipts')} · {current.size}</span> : <>
+        {counts && <div className="coverage">
+          <div className="amounts">
+            <span>{t('已有 Bitcoin 路径','Bitcoin path')} <b>{counts.covered}</b></span>
+            <span>{t('等待路径','Awaiting path')} <b>{counts.waiting}</b></span>
+            <span>{t('暂无回执','No receipt')} <b>{counts.unsent}</b></span>
+          </div>
+          <div className="track" aria-hidden="true">
+            <i style={{flex:counts.covered}}/><i style={{flex:counts.waiting}}/><i style={{flex:counts.unsent}}/>
+          </div>
+        </div>}
+        {counts===null && <span className="error">{t('回执与检查点不匹配','Checkpoint mismatch')}</span>}
+        {counts && best && <Blocks row={best}/>}
+        {!expanded && <Files size={data.size} latest/>}
+      </>}
+      <a className="more" href={expanded?'#records':'#bitcoin'}>{expanded?<><ArrowLeft/>{t('返回事件','Records')}</>:
+        <>{t('比特币历史','Bitcoin history')}<ChevronRight/></>}</a>
+    </div>
+    {failed?<button className="error" onClick={()=>retry(attempt+1)}><RefreshCw/>
+      {result?t('更新失败，保留上次结果。重试','Showing previous results. Retry update'):t('历史读取失败，重试','History unavailable. Retry')}
+    </button>:data && (!page || stale) && <span role="status">{t('正在更新回执…','Updating receipts…')}</span>}
+    {expanded && <>
+      <div className="line historyTitle">
+        <h1>{t('比特币时间戳历史','Bitcoin timestamp history')}</h1>
+        <div className="actions">
+          <button disabled={!before} onClick={()=>navigate(pages.slice(0,-1))}><ArrowLeft/>{t('较新','Newer')}</button>
+          <button disabled={!next} onClick={()=>{if(next)navigate([...pages,next])}}>{t('较早','Older')}<ArrowRight/></button>
+        </div>
       </div>
+      <p>{t('每份回执从第 0 号记录累计覆盖。区块高度来自证明，本站未独立核验 Bitcoin 区块。',
+        'Each receipt covers a prefix starting at entry #0. Block heights come from proofs. This site has not independently verified the blocks.')}</p>
+      {page && best && !page.anchors.some(row=>row.size===best.size) &&
+        <button className="jump" onClick={()=>navigate([best.size+1])}><History/>{t('查看最大覆盖证明','Largest covered prefix')} · {best.size}</button>}
+      {page && <Receipts page={page}/>}
     </>}
   </section>
 }
@@ -469,14 +559,14 @@ function Online({anchor}:{anchor:string}) {
       </div>
     </div>
     {connection==='offline' && <small role="status">{t('实时连接已断开，正在重连…','Live updates disconnected. Reconnecting…')}</small>}
-    <Anchors current={cp} data={live.anchor} pending={receipt.pending}/>
-    {anchor==='#compare' ? <HistoryView current={cp}/> : <Records latest={cp} anchor={anchor}/>}
+    <Anchors current={cp} data={live.anchor} pending={receipt.pending} expanded={anchor==='#bitcoin'}/>
+    {anchor==='#compare' ? <HistoryView current={cp}/> : anchor!=='#bitcoin' && <Records latest={cp} anchor={anchor}/>}
   </>
 }
 
 function App() {
   const [anchor,route] = useState(location.hash)
-  const mode = anchor==='#compare'?'compare':anchor==='#verify'?'verify':'records'
+  const mode = anchor==='#compare'?'compare':anchor==='#verify'?'verify':anchor==='#bitcoin'?'bitcoin':'records'
   useEffect(()=>{
     const sync = ()=>{route(location.hash);window.scrollTo(0,0)}
     window.addEventListener('hashchange',sync)
@@ -487,6 +577,7 @@ function App() {
       <a className="logo" href="#records"><ListTree/>Lean4Human <span>{t('公开日志','Transparency')}</span></a>
       <nav>
         <a href="#records" aria-current={mode==='records'}><History/>{t('事件','Records')}</a>
+        <a href="#bitcoin" aria-current={mode==='bitcoin'}><Bitcoin/>{t('比特币','Bitcoin')}</a>
         <a href="#compare" aria-current={mode==='compare'}><GitCompareArrows/>{t('检查点','Compare')}</a>
         <a href="#verify" aria-current={mode==='verify'}><FileCheck2/>{t('本地验证','Verify file')}</a>
       </nav>
